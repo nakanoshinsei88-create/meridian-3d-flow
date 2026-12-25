@@ -529,14 +529,16 @@ function buildHumanSilhouette(xrayMat) {
   spineMesh.name = 'silhouette-spine-axis';
   group.add(spineMesh);
 
+  const spineZAxis = new THREE.Vector3(0, 0, 1);
   const vertebraCount = 20;
   for (let i = 1; i < vertebraCount; i++) {
     const t = i / vertebraCount;
     const p = spineCurve.getPointAt(t);
+    const tangent = spineCurve.getTangentAt(t).normalize();
     const r = THREE.MathUtils.lerp(0.009, 0.014, t);
     const disc = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0014, 6, 14), spineMat);
     disc.position.copy(p);
-    disc.rotation.x = Math.PI / 2;
+    disc.quaternion.setFromUnitVectors(spineZAxis, tangent);
     group.add(disc);
   }
 
@@ -863,15 +865,23 @@ function buildOrgansAndZones() {
     const meshes = [];
 
     // 喉頭＋気管主幹
+    const tracheaPoints = [
+      [0, 0.635, 0.028],
+      [0, 0.600, 0.028],
+      [0, 0.545, 0.024],
+      [0, 0.488, 0.015],
+    ];
+    const tracheaRadii = [0.013, 0.016, 0.011, 0.011];
+    const tracheaCurve = new THREE.CatmullRomCurve3(
+      tracheaPoints.map((p) => new THREE.Vector3(p[0], p[1], p[2])),
+      false,
+      'catmullrom',
+      0.5
+    );
     const tracheaMesh = new THREE.Mesh(
       createTaperedTubeGeometry(
-        [
-          [0, 0.635, 0.028],
-          [0, 0.600, 0.028],
-          [0, 0.545, 0.024],
-          [0, 0.488, 0.015],
-        ],
-        (t) => sampleStops([0.013, 0.016, 0.011, 0.011], t),
+        tracheaPoints,
+        (t) => sampleStops(tracheaRadii, t),
         18,
         14,
         true
@@ -901,11 +911,15 @@ function buildOrgansAndZones() {
       meshes.push(bronchus);
     }
 
-    // 気管軟骨輪ヒント
-    for (let y = 0.505; y <= 0.585; y += 0.014) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0018, 6, 16), mat);
-      ring.position.set(0, y, 0.023);
-      ring.rotation.x = Math.PI / 2;
+    // 気管軟骨輪ヒント（気管カーブ中心・接線・半径に沿って配置）
+    const tracheaZAxis = new THREE.Vector3(0, 0, 1);
+    const ringCount = 7;
+    for (let i = 0; i < ringCount; i++) {
+      const t = THREE.MathUtils.lerp(0.28, 0.90, i / (ringCount - 1));
+      const ringRadius = sampleStops(tracheaRadii, t) + 0.0008;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(ringRadius, 0.0017, 6, 16), mat);
+      ring.position.copy(tracheaCurve.getPointAt(t));
+      ring.quaternion.setFromUnitVectors(tracheaZAxis, tracheaCurve.getTangentAt(t).normalize());
       g.add(ring);
       meshes.push(ring);
     }
@@ -1457,6 +1471,11 @@ export class AnatomyScene {
     const { group: silhouetteGroup, spineMat } = buildHumanSilhouette(this.xrayMaterial);
     this.silhouetteGroup = silhouetteGroup;
     this.spineMaterial = spineMat;
+    this.silhouetteGroup.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.renderOrder = obj.material === this.spineMaterial ? 5 : 6;
+      }
+    });
     this.scene.add(this.silhouetteGroup);
 
     // 9. 臓腑・三焦モデル
@@ -1464,6 +1483,17 @@ export class AnatomyScene {
     this.organsGroup = organsGroup;
     this.sanjiaoGroup = sanjiaoGroup;
     this.organRegistry = registry;
+    for (const entry of this.organRegistry.values()) {
+      if (entry.id.startsWith('sanjiao_')) {
+        entry.meshes.forEach((mesh, idx) => {
+          mesh.renderOrder = idx === 0 ? 3 : 4;
+        });
+      } else {
+        for (const mesh of entry.meshes) {
+          mesh.renderOrder = mesh.material?.depthWrite === false ? 2 : 1;
+        }
+      }
+    }
     this.scene.add(this.organsGroup);
     this.scene.add(this.sanjiaoGroup);
 
@@ -1638,11 +1668,29 @@ export class AnatomyScene {
       return;
     }
 
+    const fromPos = this.camera.position.clone();
+    const fromTarget = this.controls.target.clone();
+    const fromOffset = fromPos.clone().sub(fromTarget);
+    const toOffset = toPos.clone().sub(toTarget);
+
+    const fromSpherical = new THREE.Spherical().setFromVector3(fromOffset);
+    const toSpherical = new THREE.Spherical().setFromVector3(toOffset);
+    fromSpherical.radius = Math.max(fromSpherical.radius, 0.05);
+    toSpherical.radius = Math.max(toSpherical.radius, 0.05);
+
+    const deltaTheta = Math.atan2(
+      Math.sin(toSpherical.theta - fromSpherical.theta),
+      Math.cos(toSpherical.theta - fromSpherical.theta)
+    );
+
     this.cameraAnim = {
-      fromPos: this.camera.position.clone(),
+      fromPos,
       toPos,
-      fromTarget: this.controls.target.clone(),
+      fromTarget,
       toTarget,
+      fromSpherical,
+      toSpherical,
+      deltaTheta,
       elapsed: 0,
       duration: 0.85,
     };
@@ -1725,7 +1773,7 @@ export class AnatomyScene {
       }
     }
 
-    // 3. カメラ補間アニメーション
+    // 3. カメラ補間アニメーション（球面座標軌道で人体を貫通せず水平外側を滑らかに周回）
     if (this.cameraAnim) {
       this.cameraAnim.elapsed += dt;
       const rawT = Math.min(1, this.cameraAnim.elapsed / this.cameraAnim.duration);
@@ -1734,9 +1782,18 @@ export class AnatomyScene {
         ? 4 * rawT * rawT * rawT
         : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
 
-      this.camera.position.lerpVectors(this.cameraAnim.fromPos, this.cameraAnim.toPos, easeT);
       this.controls.target.lerpVectors(this.cameraAnim.fromTarget, this.cameraAnim.toTarget, easeT);
+      const currSpherical = new THREE.Spherical(
+        THREE.MathUtils.lerp(this.cameraAnim.fromSpherical.radius, this.cameraAnim.toSpherical.radius, easeT),
+        THREE.MathUtils.lerp(this.cameraAnim.fromSpherical.phi, this.cameraAnim.toSpherical.phi, easeT),
+        this.cameraAnim.fromSpherical.theta + this.cameraAnim.deltaTheta * easeT
+      );
+      const currOffset = new THREE.Vector3().setFromSpherical(currSpherical);
+      this.camera.position.copy(this.controls.target).add(currOffset);
+
       if (rawT >= 1) {
+        this.camera.position.copy(this.cameraAnim.toPos);
+        this.controls.target.copy(this.cameraAnim.toTarget);
         this.cameraAnim = null;
       }
     }
@@ -1782,6 +1839,7 @@ export class AnatomyScene {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
 
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(width, height);
     this.composer.setSize(width, height);
     this.bloomPass.setSize(width, height);
