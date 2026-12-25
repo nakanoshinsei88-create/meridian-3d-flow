@@ -530,13 +530,16 @@ function buildHumanSilhouette(xrayMat) {
   group.add(spineMesh);
 
   const vertebraCount = 20;
+  const zAxis = new THREE.Vector3(0, 0, 1);
+  const tangentVec = new THREE.Vector3();
   for (let i = 1; i < vertebraCount; i++) {
     const t = i / vertebraCount;
     const p = spineCurve.getPointAt(t);
+    spineCurve.getTangentAt(t, tangentVec).normalize();
     const r = THREE.MathUtils.lerp(0.009, 0.014, t);
     const disc = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0014, 6, 14), spineMat);
     disc.position.copy(p);
-    disc.rotation.x = Math.PI / 2;
+    disc.quaternion.setFromUnitVectors(zAxis, tangentVec);
     group.add(disc);
   }
 
@@ -596,6 +599,13 @@ function buildHumanSilhouette(xrayMat) {
     group.add(new THREE.Mesh(new THREE.TubeGeometry(pelvisCurve, 20, 0.0026, 6, false), spineMat));
   }
 
+  // 透過描画順を明示（骨格ガイド: 2, 外皮シルエット: 7 で臓腑・流注を覆い隠さない）
+  group.traverse((obj) => {
+    if (obj.isMesh) {
+      obj.renderOrder = obj.material === spineMat ? 2 : 7;
+    }
+  });
+
   return { group, spineMat };
 }
 
@@ -629,7 +639,9 @@ function buildOrgansAndZones() {
 
   function registerOrgan(id, group, meshes, opts = {}) {
     const materials = [];
+    const renderOrder = opts.renderOrder ?? 1;
     for (const m of meshes) {
+      m.renderOrder = renderOrder;
       if (m.material && !materials.includes(m.material)) {
         materials.push(m.material);
       }
@@ -725,6 +737,7 @@ function buildOrgansAndZones() {
       passEmissive: 0.14,
       luoEmissive: 0.24,
       belongEmissive: 0.56,
+      renderOrder: 2,
     });
   }
 
@@ -816,32 +829,34 @@ function buildOrgansAndZones() {
       baseOpacity: 0.26,
       luoEmissive: 0.72,
       belongEmissive: 1.9,
+      renderOrder: 2,
     });
   }
 
   // --------------------------------------------------------------------------
-  // 4. 横隔膜 (diaphragm)
+  // 4. 横隔膜 (diaphragm) — 肺底〜肝胃脾の間に収まる自然なドーム形状
   // --------------------------------------------------------------------------
   {
     const anchor = ORGAN_ANCHORS.diaphragm;
     const g = new THREE.Group();
     g.name = 'organ-diaphragm';
     const mat = makeOrganMaterial(anchor.color, {
-      opacity: 0.32,
+      opacity: 0.30,
       emissiveIntensity: 0.10,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
 
-    const diaGeo = new THREE.SphereGeometry(1, 32, 14, 0, Math.PI * 2, 0, Math.PI * 0.44);
+    const diaGeo = new THREE.SphereGeometry(1, 32, 14, 0, Math.PI * 2, 0, Math.PI * 0.36);
     const pos = diaGeo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const y = pos.getY(i);
       const z = pos.getZ(i);
-      // 右側（x<0, 肝臓上）をわずかに高く、中央腱を少し窪ませる
-      const domeBoost = (x < 0 ? 0.012 : 0.005) * Math.sin(Math.abs(x) * Math.PI);
-      pos.setXYZ(i, x * 0.136, (y - 0.82) * 0.18 + domeBoost, z * 0.092);
+      // 右側（x<0, 肝臓上）をわずかに高く、中央腱を少し窪ませて肝・胃・脾との干渉を回避
+      const domeBoost = (x < 0 ? 0.011 : 0.005) * Math.sin(Math.min(1, Math.abs(x) * 1.1) * Math.PI);
+      const centralDip = -0.005 * Math.exp(-(x * x + z * z) * 5.0);
+      pos.setXYZ(i, x * 0.134, (y - 0.72) * 0.095 + domeBoost + centralDip, z * 0.088);
     }
     diaGeo.computeVertexNormals();
     const diaMesh = new THREE.Mesh(diaGeo, mat);
@@ -849,7 +864,7 @@ function buildOrgansAndZones() {
     g.add(diaMesh);
 
     organsGroup.add(g);
-    registerOrgan('diaphragm', g, [diaMesh], { baseEmissive: 0.10, baseOpacity: 0.32 });
+    registerOrgan('diaphragm', g, [diaMesh], { baseEmissive: 0.10, baseOpacity: 0.30, renderOrder: 2 });
   }
 
   // --------------------------------------------------------------------------
@@ -862,16 +877,22 @@ function buildOrgansAndZones() {
     const mat = makeOrganMaterial(anchor.color, { opacity: 0.68, emissiveIntensity: 0.14 });
     const meshes = [];
 
+    const tracheaPoints = [
+      [0, 0.635, 0.028],
+      [0, 0.600, 0.028],
+      [0, 0.545, 0.024],
+      [0, 0.488, 0.015],
+    ];
+    const tracheaRadii = [0.013, 0.016, 0.011, 0.011];
+    const tracheaCurve = new THREE.CatmullRomCurve3(
+      tracheaPoints.map((p) => new THREE.Vector3(p[0], p[1], p[2]))
+    );
+
     // 喉頭＋気管主幹
     const tracheaMesh = new THREE.Mesh(
       createTaperedTubeGeometry(
-        [
-          [0, 0.635, 0.028],
-          [0, 0.600, 0.028],
-          [0, 0.545, 0.024],
-          [0, 0.488, 0.015],
-        ],
-        (t) => sampleStops([0.013, 0.016, 0.011, 0.011], t),
+        tracheaPoints,
+        (t) => sampleStops(tracheaRadii, t),
         18,
         14,
         true
@@ -901,11 +922,17 @@ function buildOrgansAndZones() {
       meshes.push(bronchus);
     }
 
-    // 気管軟骨輪ヒント
-    for (let y = 0.505; y <= 0.585; y += 0.014) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0018, 6, 16), mat);
-      ring.position.set(0, y, 0.023);
-      ring.rotation.x = Math.PI / 2;
+    // 気管軟骨輪ヒント（気管曲線の位置・法線・半径に沿って配置）
+    const zAxis = new THREE.Vector3(0, 0, 1);
+    const tangentVec = new THREE.Vector3();
+    for (let i = 0; i < 7; i++) {
+      const t = 0.28 + (i / 6) * 0.64;
+      const pt = tracheaCurve.getPointAt(t);
+      tracheaCurve.getTangentAt(t, tangentVec).normalize();
+      const ringRadius = sampleStops(tracheaRadii, t) + 0.0008;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(ringRadius, 0.0017, 6, 16), mat);
+      ring.position.copy(pt);
+      ring.quaternion.setFromUnitVectors(zAxis, tangentVec);
       g.add(ring);
       meshes.push(ring);
     }
@@ -1278,21 +1305,21 @@ function buildOrgansAndZones() {
   // 17. 三焦エリア枠：上焦（胸腔）・中焦（横隔膜〜臍）・下焦（臍〜骨盤腔）
   // --------------------------------------------------------------------------
   const sanjiaoDefs = [
-    { key: 'sanjiao_upper', label: '上焦' },
-    { key: 'sanjiao_middle', label: '中焦' },
-    { key: 'sanjiao_lower', label: '下焦' },
+    { key: 'sanjiao_upper', label: '上焦', rxScale: 0.88, rzScale: 0.78, czOffset: -0.004 },
+    { key: 'sanjiao_middle', label: '中焦', rxScale: 0.90, rzScale: 0.82, czOffset: -0.006 },
+    { key: 'sanjiao_lower', label: '下焦', rxScale: 0.86, rzScale: 0.76, czOffset: -0.012 },
   ];
 
   for (const def of sanjiaoDefs) {
     const anchor = ORGAN_ANCHORS[def.key];
     const [bx, by, bz] = anchor.bounds;
-    const rx = bx * 0.5;
+    const rx = bx * 0.5 * def.rxScale;
     const ry = by * 0.5;
-    const rz = bz * 0.5;
+    const rz = bz * 0.5 * def.rzScale;
 
     const g = new THREE.Group();
     g.name = `zone-${def.key}`;
-    g.position.set(anchor.center[0], anchor.center[1], anchor.center[2]);
+    g.position.set(anchor.center[0], anchor.center[1], anchor.center[2] + def.czOffset);
 
     const shellMat = makeOrganMaterial(anchor.color, {
       opacity: 0.06,
@@ -1348,6 +1375,7 @@ function buildOrgansAndZones() {
       baseOpacity: 0.25,
       luoEmissive: 0.85,
       belongEmissive: 2.1,
+      renderOrder: 3,
     });
   }
 
