@@ -420,6 +420,7 @@ export class FlowEngine {
       toneMapped: false,
     });
     this.headMesh = new THREE.Mesh(headGeo, this.headMaterial);
+    this.headMesh.renderOrder = 11;
     this.particleGroup.add(this.headMesh);
 
     // 2. ヘッド周囲の加算グローハロ
@@ -435,6 +436,7 @@ export class FlowEngine {
       });
       this.haloSprite = new THREE.Sprite(this.haloMaterial);
       this.haloSprite.scale.set(0.085, 0.085, 1);
+      this.haloSprite.renderOrder = 11;
       this.particleGroup.add(this.haloSprite);
     } else {
       this.haloMaterial = null;
@@ -454,6 +456,7 @@ export class FlowEngine {
         toneMapped: false,
       });
       const mesh = new THREE.Mesh(trailGeo, mat);
+      mesh.renderOrder = 11;
       this.particleGroup.add(mesh);
       this.trailParticles.push({ mesh, mat, index: i });
     }
@@ -471,6 +474,7 @@ export class FlowEngine {
       });
       const mesh = new THREE.Mesh(luoGeo, mat);
       mesh.visible = false;
+      mesh.renderOrder = 11;
       this.particleGroup.add(mesh);
       this.luoOrbitParticles.push({ mesh, mat, phase: (i / LUO_ORBIT_PARTICLE_COUNT) * Math.PI * 2 });
     }
@@ -490,6 +494,7 @@ export class FlowEngine {
     });
     this.belongConnectorLine = new THREE.Line(connGeo, this.belongConnectorMat);
     this.belongConnectorLine.visible = false;
+    this.belongConnectorLine.renderOrder = 11;
     this.particleGroup.add(this.belongConnectorLine);
 
     this.belongCoreMat = new THREE.MeshBasicMaterial({
@@ -502,6 +507,7 @@ export class FlowEngine {
     });
     this.belongCenterPulse = new THREE.Mesh(new THREE.SphereGeometry(0.015, 16, 12), this.belongCoreMat);
     this.belongCenterPulse.visible = false;
+    this.belongCenterPulse.renderOrder = 11;
     this.particleGroup.add(this.belongCenterPulse);
 
     // 6. 次経脈接続（バトンタッチ）ハイライトリング
@@ -516,6 +522,7 @@ export class FlowEngine {
     });
     this.handoffPulseRing = new THREE.Mesh(new THREE.RingGeometry(0.010, 0.018, 24), this.handoffRingMat);
     this.handoffPulseRing.visible = false;
+    this.handoffPulseRing.renderOrder = 11;
     this.particleGroup.add(this.handoffPulseRing);
   }
 
@@ -649,6 +656,11 @@ export class FlowEngine {
         forkMarker = { group: forkGroup, dotMat: forkDotMat, ring: forkRing, ringMat: forkRingMat };
       }
 
+      segGroup.traverse((obj) => {
+        if (obj.isMesh || obj.isLine) {
+          obj.renderOrder = 10;
+        }
+      });
       this.flowGroup.add(segGroup);
 
       // 経穴・部位ラベル構築
@@ -664,6 +676,7 @@ export class FlowEngine {
           });
           const marker = new THREE.Mesh(new THREE.SphereGeometry(0.0046, 10, 8), markerMat);
           marker.position.copy(apPos);
+          marker.renderOrder = 12;
           this.labelsGroup.add(marker);
 
           // 同一座標付近のラベル重複を回避
@@ -1044,8 +1057,9 @@ export class FlowEngine {
       currentVis.length > 0.45
     ) {
       const headPos = currentVis.curve.getPointAt(currentT);
-      if (headPos.distanceTo(this._lastAutoFollowTarget) > 0.28) {
-        const { offset } = computeSegmentCameraFocus(currentVis.data);
+      const { offset, span } = computeSegmentCameraFocus(currentVis.data);
+      const followThreshold = Math.max(0.28, span * 0.42);
+      if (headPos.distanceTo(this._lastAutoFollowTarget) > followThreshold) {
         const blendedTarget = this._lastAutoFollowTarget.clone().lerp(headPos, 0.72);
         this._lastAutoFollowTarget.copy(blendedTarget);
         this.anatomyScene.focusCameraOnPoint(blendedTarget, offset, false);
