@@ -705,7 +705,7 @@
     .viewport-hud {
       position: fixed;
       top: calc(var(--header-h) + 12px);
-      left: 50%;
+      left: calc(50% + (var(--sidebar-w) - var(--detail-w)) / 2);
       transform: translateX(-50%);
       z-index: 15;
       max-width: calc(100vw - var(--sidebar-w) - var(--detail-w) - 48px);
@@ -854,8 +854,8 @@
 
       .meridian-list-wrap {
         flex: 0 0 auto;
-        min-height: 196px;
-        max-height: 44dvh;
+        min-height: 152px;
+        max-height: 33dvh;
       }
 
       .right-panel .detail-header {
@@ -873,8 +873,8 @@
       }
     }
 
-    /* モバイル・タブレット向け (<= 820px) */
-    @media (max-width: 820px) {
+    /* モバイル・タブレット・横向きスマートフォン向け (<= 900px または height <= 520px) */
+    @media (max-width: 900px), (max-height: 520px) {
       .mobile-toggles {
         display: flex;
       }
@@ -894,6 +894,7 @@
 
       .viewport-hud {
         top: calc(var(--header-h) + 8px);
+        left: 50%;
         max-width: calc(100vw - 24px);
         padding: 6px 11px;
         gap: 6px;
@@ -901,7 +902,7 @@
 
       .side-panel {
         top: calc(var(--header-h) + 8px);
-        bottom: 98px;
+        bottom: 76px;
         width: min(320px, calc(100vw - 24px));
       }
 
@@ -915,8 +916,8 @@
 
       .left-panel .meridian-list-wrap {
         flex: 0 0 auto;
-        min-height: 192px;
-        max-height: 42dvh;
+        min-height: 160px;
+        max-height: 36dvh;
       }
 
       .left-panel.is-open {
@@ -935,6 +936,39 @@
         transform: translateX(0);
         opacity: 1;
         pointer-events: auto;
+      }
+    }
+
+    /* 横向きスマートフォンなど超低画面高向け (<= 520px) */
+    @media (max-height: 520px) {
+      :root {
+        --header-h: 48px;
+      }
+
+      .side-panel {
+        bottom: 64px;
+      }
+
+      .right-panel {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+
+      .right-panel .detail-body {
+        flex: 0 0 auto;
+        overflow-y: visible;
+      }
+
+      .playback-dock {
+        bottom: 8px;
+        padding: 6px 10px;
+      }
+    }
+
+    /* 狭幅スマートフォン向け (<= 600px) */
+    @media (max-width: 600px) {
+      .side-panel {
+        bottom: 98px;
       }
 
       .playback-dock {
@@ -1085,7 +1119,7 @@
     </aside>
 
     <!-- 右パネル：教科書本文・ステップ詳細 -->
-    <aside id="right-panel" class="side-panel right-panel" aria-label="教科書準拠解説と流注ステップ">
+    <aside id="right-panel" class="side-panel right-panel scrollable" aria-label="教科書準拠解説と流注ステップ">
       <div class="panel-section detail-header">
         <div class="detail-title-row">
           <h2 id="detail-meridian-name" class="detail-title">手の太陰肺経</h2>
@@ -1679,7 +1713,7 @@
     document.getElementById('close-left-drawer')?.addEventListener('click', closeMobileDrawers);
     document.getElementById('close-right-drawer')?.addEventListener('click', closeMobileDrawers);
 
-    const desktopMedia = window.matchMedia('(min-width: 821px)');
+    const desktopMedia = window.matchMedia('(min-width: 901px) and (min-height: 521px)');
     desktopMedia.addEventListener('change', (e) => {
       if (e.matches) closeMobileDrawers();
     });
