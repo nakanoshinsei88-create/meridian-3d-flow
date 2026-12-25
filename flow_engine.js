@@ -240,6 +240,32 @@ function createDashedBeadGroup(curve, color, beadRadius = 0.0022) {
   return { group, materials, instanced, line };
 }
 
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
+
+/**
+ * 左右対臓器（肺・腎・目系）について、流注経路に最も近い側の臓器中心を返す
+ * @param {object} anchor
+ * @param {Array<[number,number,number]>} [points]
+ * @returns {THREE.Vector3|null}
+ */
+function resolveOrganTargetCenter(anchor, points) {
+  if (!anchor) return null;
+  if (anchor.leftCenter && anchor.rightCenter && Array.isArray(points) && points.length > 0) {
+    const leftV = new THREE.Vector3(...anchor.leftCenter);
+    const rightV = new THREE.Vector3(...anchor.rightCenter);
+    let minLeftSq = Infinity;
+    let minRightSq = Infinity;
+    const pVec = new THREE.Vector3();
+    for (const p of points) {
+      pVec.set(p[0], p[1], p[2]);
+      minLeftSq = Math.min(minLeftSq, pVec.distanceToSquared(leftV));
+      minRightSq = Math.min(minRightSq, pVec.distanceToSquared(rightV));
+    }
+    return minLeftSq <= minRightSq ? leftV : rightV;
+  }
+  return anchor.center ? new THREE.Vector3(...anchor.center) : null;
+}
+
 /**
  * セグメントの3Dバウンディング・位置特徴から最適カメラターゲットとオフセットを算出
  */
@@ -251,8 +277,9 @@ function computeSegmentCameraFocus(segment) {
   // 対象臓器が指定されている場合は臓器中心も考慮
   if (segment.targetOrgan && !Array.isArray(segment.targetOrgan)) {
     const anchor = ORGAN_ANCHORS[segment.targetOrgan];
-    if (anchor?.center) {
-      box.expandByPoint(new THREE.Vector3(...anchor.center));
+    const resolvedCenter = resolveOrganTargetCenter(anchor, segment.points);
+    if (resolvedCenter) {
+      box.expandByPoint(resolvedCenter);
     }
   }
 
@@ -345,9 +372,11 @@ export class FlowEngine {
     /** @type {Array<object>} */
     this.segmentVisuals = [];
     this.totalDuration = 1.0;
-    this.belongConnectorLine = null;
+    this.belongConnectorBeam = null;
     this.belongCenterPulse = null;
     this.handoffPulseRing = null;
+    this._belongBeamDir = new THREE.Vector3();
+    this._belongBeamMid = new THREE.Vector3();
 
     // イベントリスナー（Task 4 UI 連携用）
     this._listeners = {
@@ -475,22 +504,36 @@ export class FlowEngine {
       this.luoOrbitParticles.push({ mesh, mat, phase: (i / LUO_ORBIT_PARTICLE_COUNT) * Math.PI * 2 });
     }
 
-    // 5. 「属する」時の臓器中心直接接続ライン＆中心脈動スフィア
-    const connGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(),
-      new THREE.Vector3(),
-    ]);
-    this.belongConnectorMat = new THREE.LineBasicMaterial({
+    // 5. 「属する」時の臓器中心直接接続 3D 発光チューブビーム＆中心脈動スフィア
+    this.belongConnectorBeam = new THREE.Group();
+    this.belongConnectorBeam.name = 'belong-connector-beam';
+    this.belongConnectorBeam.visible = false;
+
+    const beamOuterGeo = new THREE.CylinderGeometry(0.0040, 0.0056, 1, 10, 1, false);
+    this.belongConnectorMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(0xffffff),
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.72,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
     });
-    this.belongConnectorLine = new THREE.Line(connGeo, this.belongConnectorMat);
-    this.belongConnectorLine.visible = false;
-    this.particleGroup.add(this.belongConnectorLine);
+    const beamOuterMesh = new THREE.Mesh(beamOuterGeo, this.belongConnectorMat);
+    this.belongConnectorBeam.add(beamOuterMesh);
+
+    const beamCoreGeo = new THREE.CylinderGeometry(0.0018, 0.0026, 1, 8, 1, false);
+    this.belongBeamCoreMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xffffff),
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const beamCoreMesh = new THREE.Mesh(beamCoreGeo, this.belongBeamCoreMat);
+    this.belongConnectorBeam.add(beamCoreMesh);
+
+    this.particleGroup.add(this.belongConnectorBeam);
 
     this.belongCoreMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(0xffffff),
@@ -713,6 +756,7 @@ export class FlowEngine {
     this.setSegment(clampedIdx, 0, {
       focusCamera: opts.focusCamera ?? true,
       immediateCamera: opts.immediateCamera ?? false,
+      respectCooldown: opts.respectCooldown ?? false,
     });
 
     if (prevId !== meridian.id) {
@@ -730,7 +774,8 @@ export class FlowEngine {
       const fade = 1 - idx / TRAIL_PARTICLE_COUNT;
       tp.mat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.35 * fade));
     });
-    this.belongConnectorMat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.45).multiplyScalar(1.9));
+    this.belongConnectorMat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.38).multiplyScalar(1.9));
+    this.belongBeamCoreMat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.78).multiplyScalar(2.4));
     this.belongCoreMat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.65).multiplyScalar(2.2));
     this.handoffRingMat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.4).multiplyScalar(1.8));
     for (const lp of this.luoOrbitParticles) {
@@ -822,7 +867,11 @@ export class FlowEngine {
     this._applyEnvironmentForSegment(vis.data, t);
     this._updateParticlesAt(vis, t, 0);
 
-    if ((opts.focusCamera ?? true) && this.autoCamera && !this._userInteracting) {
+    const cooldownBlocked = Boolean(opts.respectCooldown && this._manualOverrideCooldown > 0);
+    if ((opts.focusCamera ?? true) && this.autoCamera && !this._userInteracting && !cooldownBlocked) {
+      if (!opts.respectCooldown) {
+        this._manualOverrideCooldown = 0;
+      }
       this._triggerCameraFocusForSegment(vis.data, opts.immediateCamera ?? false);
     }
 
@@ -1002,12 +1051,12 @@ export class FlowEngine {
       if (this.segmentTime >= activeVis.duration) {
         // 次ステップまたは次経脈へバトンタッチ
         if (this.segmentIndex + 1 < this.segmentVisuals.length) {
-          this.setSegment(this.segmentIndex + 1, 0, { focusCamera: true });
+          this.setSegment(this.segmentIndex + 1, 0, { focusCamera: true, respectCooldown: true });
         } else if (this.mode === 'continuous') {
           const nextM = getNextMeridian(this.currentMeridian.id);
-          this.loadMeridian(nextM.id, 0, { focusCamera: true });
+          this.loadMeridian(nextM.id, 0, { focusCamera: true, respectCooldown: true });
         } else if (this.loopIndividual) {
-          this.setSegment(0, 0, { focusCamera: true });
+          this.setSegment(0, 0, { focusCamera: true, respectCooldown: true });
         } else {
           this.segmentTime = activeVis.duration;
           this.isPlaying = false;
@@ -1161,20 +1210,21 @@ export class FlowEngine {
     // 「絡う」時は対象臓器・三焦エリアの外周を周回する小粒子を表示
     const activeOrganKey = this._getActiveOrganAnchorKey(vis.data, localT);
     const activeAnchor = activeOrganKey ? ORGAN_ANCHORS[activeOrganKey] : null;
-    if (isLuo && activeAnchor) {
-      const center = new THREE.Vector3(...(activeAnchor.center || [0, 0.2, 0]));
+    const resolvedCenter = activeAnchor ? resolveOrganTargetCenter(activeAnchor, vis.data.points) : null;
+    if (isLuo && activeAnchor && resolvedCenter) {
       const hasBounds = Array.isArray(activeAnchor.bounds) && activeAnchor.bounds.length === 3;
-      const rx = hasBounds ? activeAnchor.bounds[0] * 0.51 : (activeAnchor.radius || 0.05) * 1.06;
-      const ry = hasBounds ? activeAnchor.bounds[1] * 0.34 : (activeAnchor.radius || 0.05) * 0.58;
-      const rz = hasBounds ? activeAnchor.bounds[2] * 0.51 : (activeAnchor.radius || 0.05) * 1.06;
+      const lobeScale = activeAnchor.id === 'lungs' ? 0.85 : 1.06;
+      const rx = hasBounds ? activeAnchor.bounds[0] * 0.51 : (activeAnchor.radius || 0.05) * lobeScale;
+      const ry = hasBounds ? activeAnchor.bounds[1] * 0.34 : (activeAnchor.radius || 0.05) * (lobeScale * 0.62);
+      const rz = hasBounds ? activeAnchor.bounds[2] * 0.51 : (activeAnchor.radius || 0.05) * lobeScale;
       for (const lp of this.luoOrbitParticles) {
         lp.mesh.visible = true;
         const ang = elapsed * 1.8 + lp.phase;
         const elev = Math.sin(ang * 1.5 + lp.phase) * ry;
         lp.mesh.position.set(
-          center.x + Math.cos(ang) * rx,
-          center.y + elev,
-          center.z + Math.sin(ang) * rz
+          resolvedCenter.x + Math.cos(ang) * rx,
+          resolvedCenter.y + elev,
+          resolvedCenter.z + Math.sin(ang) * rz
         );
         lp.mat.opacity = 0.45 + 0.25 * Math.sin(elapsed * 4 + lp.phase);
       }
@@ -1184,26 +1234,32 @@ export class FlowEngine {
       }
     }
 
-    // 「属する」時は対象臓器の中心への直接接続ライン＋中心パルスを表示
-    if (isBelong && activeAnchor?.center) {
-      const organCenter = new THREE.Vector3(...activeAnchor.center);
+    // 「属する」時は対象臓器の中心への直接接続 3D 発光チューブビーム＋中心パルスを表示
+    if (isBelong && resolvedCenter) {
       this.belongCenterPulse.visible = true;
-      this.belongCenterPulse.position.copy(organCenter);
+      this.belongCenterPulse.position.copy(resolvedCenter);
       this.belongCenterPulse.scale.setScalar(0.85 + 0.35 * Math.sin(elapsed * 5.2));
 
-      const distToCenter = headPos.distanceTo(organCenter);
+      this._belongBeamDir.subVectors(resolvedCenter, headPos);
+      const distToCenter = this._belongBeamDir.length();
       if (distToCenter > 0.008 && distToCenter < 0.35) {
-        const posAttr = this.belongConnectorLine.geometry.attributes.position;
-        posAttr.setXYZ(0, headPos.x, headPos.y, headPos.z);
-        posAttr.setXYZ(1, organCenter.x, organCenter.y, organCenter.z);
-        posAttr.needsUpdate = true;
-        this.belongConnectorLine.visible = true;
+        this._belongBeamDir.divideScalar(distToCenter);
+        this._belongBeamMid.addVectors(headPos, resolvedCenter).multiplyScalar(0.5);
+        this.belongConnectorBeam.position.copy(this._belongBeamMid);
+        this.belongConnectorBeam.quaternion.setFromUnitVectors(UP_AXIS, this._belongBeamDir);
+        this.belongConnectorBeam.scale.set(1, distToCenter, 1);
+
+        const distFade = distToCenter > 0.22 ? Math.max(0.25, 1 - (distToCenter - 0.22) / 0.13) : 1.0;
+        const beamPulse = 0.88 + 0.12 * Math.sin(elapsed * 5.2);
+        this.belongConnectorMat.opacity = 0.72 * distFade * beamPulse;
+        this.belongBeamCoreMat.opacity = 0.92 * distFade * beamPulse;
+        this.belongConnectorBeam.visible = true;
       } else {
-        this.belongConnectorLine.visible = false;
+        this.belongConnectorBeam.visible = false;
       }
     } else {
       this.belongCenterPulse.visible = false;
-      this.belongConnectorLine.visible = false;
+      this.belongConnectorBeam.visible = false;
     }
 
     // 次経脈への接続終点バトンタッチリング
