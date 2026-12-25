@@ -211,7 +211,9 @@ function createDashedBeadGroup(curve, color, beadRadius = 0.0022) {
     const pos = curve.getPointAt(t);
     curve.getTangentAt(t, tangent);
     dummy.position.copy(pos);
-    dummy.lookAt(pos.clone().add(tangent));
+    if (tangent.lengthSq() > 1e-8) {
+      dummy.lookAt(pos.clone().add(tangent));
+    }
     // 進行方向にわずかに伸ばして破線ダッシュ感を出す
     dummy.scale.set(0.85, 0.85, 2.1);
     dummy.updateMatrix();
@@ -710,6 +712,7 @@ export class FlowEngine {
     this._syncParticleColors(baseColor);
 
     const clampedIdx = Math.max(0, Math.min(startSegmentIndex, this.segmentVisuals.length - 1));
+    this.segmentIndex = -1;
     this.setSegment(clampedIdx, 0, {
       focusCamera: opts.focusCamera ?? true,
       immediateCamera: opts.immediateCamera ?? false,
@@ -1000,14 +1003,15 @@ export class FlowEngine {
       this.segmentTime += dt * this.speed;
 
       if (this.segmentTime >= activeVis.duration) {
+        const allowAutoFocus = this._manualOverrideCooldown <= 0;
         // 次ステップまたは次経脈へバトンタッチ
         if (this.segmentIndex + 1 < this.segmentVisuals.length) {
-          this.setSegment(this.segmentIndex + 1, 0, { focusCamera: true });
+          this.setSegment(this.segmentIndex + 1, 0, { focusCamera: allowAutoFocus });
         } else if (this.mode === 'continuous') {
           const nextM = getNextMeridian(this.currentMeridian.id);
-          this.loadMeridian(nextM.id, 0, { focusCamera: true });
+          this.loadMeridian(nextM.id, 0, { focusCamera: allowAutoFocus });
         } else if (this.loopIndividual) {
-          this.setSegment(0, 0, { focusCamera: true });
+          this.setSegment(0, 0, { focusCamera: allowAutoFocus });
         } else {
           this.segmentTime = activeVis.duration;
           this.isPlaying = false;
