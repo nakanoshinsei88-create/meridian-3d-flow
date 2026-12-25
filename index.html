@@ -22,6 +22,7 @@
 
   <style>
     :root {
+      color-scheme: dark;
       --bg-canvas: #060a10;
       --bg-panel: rgba(11, 18, 29, 0.82);
       --bg-panel-solid: #0b121d;
@@ -369,24 +370,26 @@
     .layer-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 6px 10px;
+      gap: 6px 8px;
     }
 
     .checkbox-label {
       display: flex;
       align-items: center;
-      gap: 7px;
-      font-size: 12px;
+      gap: 6px;
+      font-size: 11.5px;
       color: var(--text-secondary);
       cursor: pointer;
       user-select: none;
+      white-space: nowrap;
     }
 
     .checkbox-label input {
       accent-color: var(--accent-cyan);
-      width: 15px;
-      height: 15px;
+      width: 14px;
+      height: 14px;
       margin: 0;
+      flex-shrink: 0;
     }
 
     .preset-grid {
@@ -665,11 +668,142 @@
       cursor: pointer;
     }
 
+    /* 3D ビューポート上部HUD（現在流注・連続バトン状態表示） */
+    .viewport-hud {
+      position: fixed;
+      top: calc(var(--header-h) + 12px);
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 15;
+      max-width: calc(100vw - var(--sidebar-w) - var(--detail-w) - 48px);
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(11, 18, 29, 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      pointer-events: none;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .hud-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .hud-meridian {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text-primary);
+      flex-shrink: 0;
+    }
+
+    .hud-sep {
+      color: var(--text-muted);
+      font-size: 11px;
+      flex-shrink: 0;
+    }
+
+    .hud-step {
+      font-size: 12px;
+      color: var(--text-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .hud-tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.16);
+      color: #7dd3fc;
+      flex-shrink: 0;
+    }
+
+    .hud-tag[data-state='surface'] {
+      background: rgba(45, 212, 191, 0.16);
+      color: #5eead4;
+    }
+
+    /* 凡例ストリップ（左パネル下部） */
+    .legend-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .legend-swatch {
+      width: 22px;
+      height: 6px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    .legend-swatch.belong {
+      background: #fb7185;
+      box-shadow: 0 0 8px rgba(251, 113, 133, 0.85);
+    }
+
+    .legend-swatch.luo {
+      height: 2px;
+      border-top: 2px dashed #fbbf24;
+      background: transparent;
+    }
+
+    .legend-swatch.branch {
+      width: 10px;
+      height: 10px;
+      margin: 0 6px;
+      border-radius: 50%;
+      border: 2px solid #fef08a;
+      background: rgba(254, 240, 138, 0.25);
+    }
+
+    .controls-hint {
+      margin-top: 8px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    /* モバイル用ドロワー背景 */
+    .drawer-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 18;
+      background: rgba(3, 7, 13, 0.52);
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+    }
+
+    .drawer-backdrop.is-open {
+      display: block;
+    }
+
     /* Chromebook・小型ノート向け (<= 1120px) */
     @media (max-width: 1120px) {
       :root {
-        --sidebar-w: 248px;
+        --sidebar-w: 256px;
         --detail-w: 292px;
+      }
+
+      .left-panel .panel-section {
+        padding: 10px 12px;
       }
     }
 
@@ -688,9 +822,16 @@
         font-size: 11.5px;
       }
 
+      .viewport-hud {
+        top: calc(var(--header-h) + 8px);
+        max-width: calc(100vw - 24px);
+        padding: 6px 11px;
+        gap: 6px;
+      }
+
       .side-panel {
         top: calc(var(--header-h) + 8px);
-        bottom: 96px;
+        bottom: 102px;
         width: min(320px, calc(100vw - 24px));
       }
 
@@ -734,6 +875,27 @@
         flex: 1;
       }
     }
+
+    /* 超狭幅スマートフォン向け (<= 520px) */
+    @media (max-width: 520px) {
+      .top-header {
+        padding: 0 10px;
+        gap: 6px;
+      }
+
+      .brand-title {
+        display: none;
+      }
+
+      .ctrl-btn {
+        padding: 0 8px;
+        font-size: 12px;
+      }
+
+      .ctrl-btn.primary {
+        min-width: 60px;
+      }
+    }
   </style>
 </head>
 <body>
@@ -741,12 +903,21 @@
     <!-- 3D 描画領域 -->
     <main id="canvas-container" aria-label="十二経脈 3D 解剖モデルビューポート">
       <div id="canvas-placeholder" class="canvas-placeholder">
-        <p class="canvas-placeholder-title">3D 解剖・流注エンジン準備中</p>
+        <p class="canvas-placeholder-title">3D 解剖・流注エンジンを読み込み中…</p>
         <p class="canvas-placeholder-sub">
-          Task 1（経脈データ・教科書テキスト・UI土台）が読み込まれました。右パネル・左パネルから12経脈と各ステップを確認できます。
+          人体シルエット・臓腑モデル・十二経脈の流注データを初期化しています。
         </p>
       </div>
     </main>
+
+    <!-- ビューポート上部HUD -->
+    <div id="viewport-hud" class="viewport-hud" aria-live="polite">
+      <span id="hud-dot" class="hud-dot"></span>
+      <span id="hud-meridian" class="hud-meridian">手の太陰肺経</span>
+      <span class="hud-sep" aria-hidden="true">›</span>
+      <span id="hud-step" class="hud-step">Step 1</span>
+      <span id="hud-tag" class="hud-tag" data-state="internal">体内</span>
+    </div>
 
     <!-- 上部ヘッダー -->
     <header class="top-header">
@@ -765,6 +936,9 @@
         <button id="toggle-right-panel" class="icon-toggle-btn" type="button" aria-expanded="false" aria-controls="right-panel">解説</button>
       </div>
     </header>
+
+    <!-- モバイル用ドロワー背景 -->
+    <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
 
     <!-- 左パネル：経脈選択・レイヤー・カメラ -->
     <aside id="left-panel" class="side-panel left-panel" aria-label="経脈一覧と表示設定">
@@ -809,6 +983,24 @@
         </div>
         <div id="camera-presets" class="preset-grid"></div>
       </div>
+
+      <div class="panel-section">
+        <div class="panel-heading">流注の凡例</div>
+        <div class="legend-list">
+          <div class="legend-item">
+            <span class="legend-swatch belong" aria-hidden="true"></span>
+            <span>属する：太実線＋臓器中心強発光</span>
+          </div>
+          <div class="legend-item">
+            <span class="legend-swatch luo" aria-hidden="true"></span>
+            <span>絡う：破線＋臓器外周小粒子</span>
+          </div>
+          <div class="legend-item">
+            <span class="legend-swatch branch" aria-hidden="true"></span>
+            <span>支脈分岐ノード ／ 視点: ドラッグ回転</span>
+          </div>
+        </div>
+      </div>
     </aside>
 
     <!-- 右パネル：教科書本文・ステップ詳細 -->
@@ -852,13 +1044,13 @@
     <footer class="playback-dock" aria-label="流注アニメーション再生操作">
       <div class="dock-controls">
         <button id="btn-prev-step" class="ctrl-btn" type="button" aria-label="前のステップ">◀ 前</button>
-        <button id="btn-play-pause" class="ctrl-btn primary" type="button" aria-label="再生または一時停止">再生</button>
+        <button id="btn-play-pause" class="ctrl-btn primary" type="button" aria-pressed="false" aria-label="再生または一時停止">再生</button>
         <button id="btn-next-step" class="ctrl-btn" type="button" aria-label="次のステップ">次 ▶</button>
         <button id="btn-reset" class="ctrl-btn" type="button" aria-label="先頭へリセット">↺</button>
       </div>
 
       <div class="progress-wrap">
-        <input id="progress-slider" class="progress-slider" type="range" min="0" max="100" value="0" aria-label="流注進行度" />
+        <input id="progress-slider" class="progress-slider" type="range" min="0" max="100" step="0.1" value="0" aria-label="流注進行度" />
         <span id="progress-percent" class="progress-text">0%</span>
       </div>
 
@@ -898,6 +1090,12 @@
     };
 
     const dom = {
+      canvasContainer: document.getElementById('canvas-container'),
+      canvasPlaceholder: document.getElementById('canvas-placeholder'),
+      hudDot: document.getElementById('hud-dot'),
+      hudMeridian: document.getElementById('hud-meridian'),
+      hudStep: document.getElementById('hud-step'),
+      hudTag: document.getElementById('hud-tag'),
       meridianList: document.getElementById('meridian-list'),
       meridianCountLabel: document.getElementById('meridian-count-label'),
       cameraPresets: document.getElementById('camera-presets'),
@@ -923,20 +1121,50 @@
       speedSelect: document.getElementById('speed-select'),
       leftPanel: document.getElementById('left-panel'),
       rightPanel: document.getElementById('right-panel'),
+      drawerBackdrop: document.getElementById('drawer-backdrop'),
       toggleLeftPanel: document.getElementById('toggle-left-panel'),
       toggleRightPanel: document.getElementById('toggle-right-panel'),
       autoCameraToggle: document.getElementById('auto-camera-toggle'),
     };
 
     const SANJIAO_LABEL = '三焦（上・中・下焦）';
+    const SANJIAO_KEYS = ['sanjiao_upper', 'sanjiao_middle', 'sanjiao_lower'];
+
+    let anatomyScene = null;
+    let flowEngine = null;
+    let isScrubbing = false;
 
     function formatOrganName(organKey) {
       if (!organKey) return '—';
       if (organKey === 'sanjiao') return SANJIAO_LABEL;
       if (Array.isArray(organKey)) {
+        if (
+          organKey.length === 3 &&
+          organKey[0] === 'sanjiao_upper' &&
+          organKey[2] === 'sanjiao_lower'
+        ) {
+          return SANJIAO_LABEL;
+        }
         return organKey.map((k) => ORGAN_ANCHORS[k]?.name || k).join('・');
       }
       return ORGAN_ANCHORS[organKey]?.name || organKey;
+    }
+
+    function getActiveSanjiaoLabel(targetOrgan) {
+      if (!Array.isArray(targetOrgan) || !anatomyScene?.organRegistry) {
+        return formatOrganName(targetOrgan);
+      }
+      // 三焦通過中は現在もっとも強く発光しているエリア名を表示
+      const activeZones = [];
+      for (const k of SANJIAO_KEYS) {
+        const entry = anatomyScene.organRegistry.get(k);
+        if (entry && entry.targetMode !== 'none') {
+          activeZones.push({ key: k, mode: entry.targetMode, intensity: entry.targetIntensity });
+        }
+      }
+      if (activeZones.length === 0) return formatOrganName(targetOrgan);
+      const current = activeZones[activeZones.length - 1];
+      return ORGAN_ANCHORS[current.key]?.name || formatOrganName(targetOrgan);
     }
 
     function escapeHtml(str) {
@@ -946,14 +1174,45 @@
         .replaceAll('>', '&gt;');
     }
 
-    function renderMeridianList() {
+    function updateRelationBadge(seg) {
+      if (seg.relation === 'belong') {
+        dom.badgeRelation.hidden = false;
+        dom.badgeRelation.dataset.relation = 'belong';
+        const label = Array.isArray(seg.targetOrgan)
+          ? getActiveSanjiaoLabel(seg.targetOrgan)
+          : formatOrganName(seg.targetOrgan);
+        dom.badgeRelation.textContent = `属する（${label}・中心発光）`;
+      } else if (seg.relation === 'luo') {
+        dom.badgeRelation.hidden = false;
+        dom.badgeRelation.dataset.relation = 'luo';
+        const label = Array.isArray(seg.targetOrgan)
+          ? getActiveSanjiaoLabel(seg.targetOrgan)
+          : formatOrganName(seg.targetOrgan);
+        dom.badgeRelation.textContent = `絡う（${label}・外周）`;
+      } else {
+        dom.badgeRelation.hidden = true;
+      }
+    }
+
+    function updateViewportHud(meridian, seg) {
+      dom.hudDot.style.background = meridian.color;
+      dom.hudDot.style.boxShadow = `0 0 8px ${meridian.color}`;
+      dom.hudMeridian.textContent = meridian.name;
+      dom.hudStep.textContent = `Step ${state.segmentIndex + 1}/${meridian.segments.length}: ${seg.label}`;
+      dom.hudTag.dataset.state = seg.pathType;
+      dom.hudTag.textContent = seg.pathType === 'internal' ? '体内透視' : '体表';
+    }
+
+    function renderMeridianList(scrollToActive = false) {
       dom.meridianList.innerHTML = '';
+      let activeBtn = null;
       for (const m of MERIDIANS) {
+        const isActive = m.id === state.meridianId;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `meridian-item${m.id === state.meridianId ? ' active' : ''}`;
+        btn.className = `meridian-item${isActive ? ' active' : ''}`;
         btn.setAttribute('role', 'option');
-        btn.setAttribute('aria-selected', String(m.id === state.meridianId));
+        btn.setAttribute('aria-selected', String(isActive));
         btn.dataset.meridianId = m.id;
         btn.innerHTML = `
           <span class="meridian-order">${String(m.order).padStart(2, '0')}</span>
@@ -968,9 +1227,14 @@
           closeMobileDrawers();
         });
         dom.meridianList.appendChild(btn);
+        if (isActive) activeBtn = btn;
       }
       const activeIdx = MERIDIANS.findIndex((m) => m.id === state.meridianId);
       dom.meridianCountLabel.textContent = `${activeIdx + 1} / ${MERIDIANS.length}`;
+
+      if (scrollToActive && activeBtn) {
+        activeBtn.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
     }
 
     function renderCameraPresets() {
@@ -984,7 +1248,13 @@
         btn.addEventListener('click', () => {
           state.activePreset = preset.id;
           renderCameraPresets();
-          window.dispatchEvent(new CustomEvent('meridian:cameraPreset', { detail: preset }));
+          if (flowEngine) {
+            flowEngine._manualOverrideCooldown = 2.5;
+          }
+          if (anatomyScene) {
+            anatomyScene.focusCameraPreset(preset);
+          }
+          closeMobileDrawers();
         });
         dom.cameraPresets.appendChild(btn);
       }
@@ -999,29 +1269,24 @@
       dom.detailElement.textContent = `${meridian.element}・${meridian.yinYang}`;
       dom.detailBelong.textContent = formatOrganName(meridian.belongOrgan);
       dom.detailLuo.textContent = formatOrganName(meridian.luoOrgan);
-      dom.detailNext.textContent = meridian.nextMeridianName;
+      dom.detailNext.textContent = state.mode === 'continuous'
+        ? `${meridian.nextMeridianName}（自動接続）`
+        : meridian.nextMeridianName;
 
       // 状態バッジ
       const isInternal = seg.pathType === 'internal';
       dom.badgePathType.dataset.state = seg.pathType;
       dom.badgePathType.textContent = isInternal ? '体内流注（透視中）' : '体表流注';
 
-      if (seg.relation === 'belong') {
-        dom.badgeRelation.hidden = false;
-        dom.badgeRelation.dataset.relation = 'belong';
-        dom.badgeRelation.textContent = `属する（${formatOrganName(seg.targetOrgan)}中心発光）`;
-      } else if (seg.relation === 'luo') {
-        dom.badgeRelation.hidden = false;
-        dom.badgeRelation.dataset.relation = 'luo';
-        dom.badgeRelation.textContent = `絡う（${formatOrganName(seg.targetOrgan)}外周）`;
-      } else {
-        dom.badgeRelation.hidden = true;
-      }
+      updateRelationBadge(seg);
+      updateViewportHud(meridian, seg);
 
       dom.badgeBranch.hidden = !seg.isBranch;
       if (seg.connectsToNext) {
         dom.badgeBranch.hidden = false;
-        dom.badgeBranch.textContent = seg.isBranch ? `支脈分岐 → ${meridian.nextMeridianName}` : `→ ${meridian.nextMeridianName}へ接続`;
+        dom.badgeBranch.textContent = seg.isBranch
+          ? `支脈分岐 → ${meridian.nextMeridianName}`
+          : `→ ${meridian.nextMeridianName}へ接続`;
       } else if (seg.isBranch) {
         dom.badgeBranch.textContent = '支脈分岐';
       }
@@ -1062,25 +1327,52 @@
         dom.segmentList.appendChild(btn);
       });
 
-      // 進行度スライダー同期
-      const ratio = meridian.segments.length > 1
-        ? Math.round((state.segmentIndex / (meridian.segments.length - 1)) * 100)
-        : 0;
-      state.progress = ratio;
-      dom.progressSlider.value = String(ratio);
-      dom.progressPercent.textContent = `${ratio}%`;
+      // FlowEngine 未初期化時のみステップ比からスライダーを更新
+      if (!flowEngine && !isScrubbing) {
+        const ratio = meridian.segments.length > 1
+          ? Math.round((state.segmentIndex / (meridian.segments.length - 1)) * 100)
+          : 0;
+        syncProgressDisplay(ratio / 100);
+      }
+    }
+
+    function syncProgressDisplay(progress01) {
+      const pct = Math.max(0, Math.min(100, progress01 * 100));
+      state.progress = Math.round(pct);
+      if (!isScrubbing) {
+        dom.progressSlider.value = pct.toFixed(1);
+      }
+      dom.progressPercent.textContent = `${Math.round(pct)}%`;
+    }
+
+    function syncPlayState(isPlaying) {
+      state.isPlaying = isPlaying;
+      dom.btnPlayPause.textContent = isPlaying ? '一時停止' : '再生';
+      dom.btnPlayPause.setAttribute('aria-pressed', String(isPlaying));
     }
 
     function selectMeridian(meridianId, segmentIndex = 0) {
       const m = getMeridianById(meridianId);
+      const clampedSeg = Math.max(0, Math.min(segmentIndex, m.segments.length - 1));
+      if (flowEngine) {
+        if (m.id !== flowEngine.currentMeridian.id) {
+          flowEngine.loadMeridian(m.id, clampedSeg, { focusCamera: true });
+        } else {
+          flowEngine.setSegment(clampedSeg, 0, { focusCamera: true });
+        }
+        return;
+      }
       state.meridianId = m.id;
-      state.segmentIndex = Math.max(0, Math.min(segmentIndex, m.segments.length - 1));
-      renderMeridianList();
+      state.segmentIndex = clampedSeg;
+      renderMeridianList(true);
       renderDetail();
-      window.dispatchEvent(new CustomEvent('meridian:stateChange', { detail: { ...state } }));
     }
 
     function stepDelta(delta) {
+      if (flowEngine) {
+        flowEngine.stepDelta(delta);
+        return;
+      }
       const current = getMeridianById(state.meridianId);
       const nextIdx = state.segmentIndex + delta;
       if (nextIdx >= 0 && nextIdx < current.segments.length) {
@@ -1102,101 +1394,242 @@
     }
 
     function setMode(mode) {
-      state.mode = mode;
-      dom.modeIndividual.setAttribute('aria-pressed', String(mode === 'individual'));
-      dom.modeContinuous.setAttribute('aria-pressed', String(mode === 'continuous'));
-      window.dispatchEvent(new CustomEvent('meridian:modeChange', { detail: { mode } }));
+      state.mode = mode === 'continuous' ? 'continuous' : 'individual';
+      dom.modeIndividual.setAttribute('aria-pressed', String(state.mode === 'individual'));
+      dom.modeContinuous.setAttribute('aria-pressed', String(state.mode === 'continuous'));
+      if (flowEngine) {
+        flowEngine.setMode(state.mode);
+      }
+      renderDetail();
     }
 
     function closeMobileDrawers() {
       dom.leftPanel.classList.remove('is-open');
       dom.rightPanel.classList.remove('is-open');
+      dom.drawerBackdrop.classList.remove('is-open');
       dom.toggleLeftPanel.setAttribute('aria-expanded', 'false');
       dom.toggleRightPanel.setAttribute('aria-expanded', 'false');
     }
 
-    // イベント接続
+    function openMobileDrawer(panel, toggleBtn) {
+      closeMobileDrawers();
+      panel.classList.add('is-open');
+      dom.drawerBackdrop.classList.add('is-open');
+      toggleBtn.setAttribute('aria-expanded', 'true');
+    }
+
+    // 3D エンジン初期化 & イベント統合
+    async function init3DEngine() {
+      try {
+        const [{ createAnatomyScene }, { createFlowEngine }] = await Promise.all([
+          import('./anatomy_scene.js'),
+          import('./flow_engine.js'),
+        ]);
+
+        anatomyScene = createAnatomyScene(dom.canvasContainer);
+        anatomyScene.setLayerVisibility(state.layers);
+
+        flowEngine = createFlowEngine(anatomyScene, {
+          mode: state.mode,
+          initialMeridianId: state.meridianId,
+          speed: state.speed,
+          autoCamera: state.autoCamera,
+          bindWindowEvents: false,
+        });
+
+        if (state.segmentIndex > 0) {
+          flowEngine.setSegment(state.segmentIndex, 0, { focusCamera: true });
+        }
+        if (state.isPlaying) {
+          flowEngine.play();
+        }
+
+        // OrbitControls 手動操作時はカメラプリセットの選択表示を解除
+        if (anatomyScene.controls) {
+          anatomyScene.controls.addEventListener('start', () => {
+            if (state.activePreset !== null) {
+              state.activePreset = null;
+              renderCameraPresets();
+            }
+          });
+        }
+
+        // FlowEngine → UI 同期
+        flowEngine.on('meridianChange', ({ meridian, segmentIndex }) => {
+          state.meridianId = meridian.id;
+          state.segmentIndex = segmentIndex;
+          renderMeridianList(true);
+          renderDetail();
+        });
+
+        flowEngine.on('stepChange', ({ meridian, segmentIndex }) => {
+          const meridianChanged = state.meridianId !== meridian.id;
+          state.meridianId = meridian.id;
+          state.segmentIndex = segmentIndex;
+          if (meridianChanged) {
+            renderMeridianList(true);
+          }
+          renderDetail();
+        });
+
+        flowEngine.on('progress', ({ progress, meridian, segmentIndex }) => {
+          syncProgressDisplay(progress);
+          const seg = meridian.segments[segmentIndex];
+          if (seg && Array.isArray(seg.targetOrgan)) {
+            updateRelationBadge(seg);
+          }
+        });
+
+        flowEngine.on('playStateChange', ({ isPlaying }) => {
+          syncPlayState(isPlaying);
+        });
+
+        flowEngine.on('complete', () => {
+          syncPlayState(false);
+          syncProgressDisplay(1);
+        });
+
+        // プレースホルダー解除
+        dom.canvasPlaceholder.hidden = true;
+        syncProgressDisplay(flowEngine.getProgress());
+      } catch (err) {
+        console.error('3D エンジンの初期化に失敗しました:', err);
+        dom.canvasPlaceholder.hidden = false;
+        const titleEl = dom.canvasPlaceholder.querySelector('.canvas-placeholder-title');
+        const subEl = dom.canvasPlaceholder.querySelector('.canvas-placeholder-sub');
+        if (titleEl) titleEl.textContent = '3D ビューポートの初期化に失敗しました';
+        if (subEl) {
+          subEl.textContent = `WebGL または Three.js の読み込みを確認してください (${err?.message || err})`;
+        }
+      }
+    }
+
+    // UI イベント接続
     dom.modeIndividual.addEventListener('click', () => setMode('individual'));
     dom.modeContinuous.addEventListener('click', () => setMode('continuous'));
     dom.btnPrevStep.addEventListener('click', () => stepDelta(-1));
     dom.btnNextStep.addEventListener('click', () => stepDelta(1));
+
     dom.btnReset.addEventListener('click', () => {
-      state.isPlaying = false;
-      dom.btnPlayPause.textContent = '再生';
-      selectMeridian(state.mode === 'continuous' ? MERIDIANS[0].id : state.meridianId, 0);
-      window.dispatchEvent(new CustomEvent('meridian:reset'));
+      if (flowEngine) {
+        flowEngine.reset();
+      } else {
+        syncPlayState(false);
+        selectMeridian(state.mode === 'continuous' ? MERIDIANS[0].id : state.meridianId, 0);
+      }
     });
 
     dom.btnPlayPause.addEventListener('click', () => {
-      state.isPlaying = !state.isPlaying;
-      dom.btnPlayPause.textContent = state.isPlaying ? '一時停止' : '再生';
-      window.dispatchEvent(new CustomEvent('meridian:playToggle', { detail: { isPlaying: state.isPlaying } }));
+      if (flowEngine) {
+        flowEngine.togglePlay();
+      } else {
+        syncPlayState(!state.isPlaying);
+      }
     });
 
+    dom.progressSlider.addEventListener('pointerdown', () => {
+      isScrubbing = true;
+    });
+    window.addEventListener('pointerup', () => {
+      isScrubbing = false;
+    });
+    dom.progressSlider.addEventListener('change', () => {
+      isScrubbing = false;
+    });
     dom.progressSlider.addEventListener('input', (e) => {
       const pct = Number(e.target.value);
-      state.progress = pct;
-      dom.progressPercent.textContent = `${pct}%`;
-      const m = getMeridianById(state.meridianId);
-      const targetIdx = Math.round((pct / 100) * Math.max(0, m.segments.length - 1));
-      if (targetIdx !== state.segmentIndex) {
-        state.segmentIndex = targetIdx;
-        renderDetail();
+      dom.progressPercent.textContent = `${Math.round(pct)}%`;
+      if (flowEngine) {
+        flowEngine.setProgress(pct / 100);
+      } else {
+        const m = getMeridianById(state.meridianId);
+        const targetIdx = Math.round((pct / 100) * Math.max(0, m.segments.length - 1));
+        if (targetIdx !== state.segmentIndex) {
+          state.segmentIndex = targetIdx;
+          renderDetail();
+        }
       }
-      window.dispatchEvent(new CustomEvent('meridian:scrub', { detail: { progress: pct / 100 } }));
     });
 
     dom.speedSelect.addEventListener('change', (e) => {
       state.speed = Number(e.target.value);
-      window.dispatchEvent(new CustomEvent('meridian:speedChange', { detail: { speed: state.speed } }));
+      if (flowEngine) {
+        flowEngine.setSpeed(state.speed);
+      }
     });
 
     dom.autoCameraToggle.addEventListener('change', (e) => {
       state.autoCamera = e.target.checked;
-      window.dispatchEvent(new CustomEvent('meridian:autoCameraChange', { detail: { autoCamera: state.autoCamera } }));
+      if (flowEngine) {
+        flowEngine.setAutoCamera(state.autoCamera);
+      }
     });
 
     for (const key of ['silhouette', 'organs', 'sanjiao', 'labels']) {
       const el = document.getElementById(`layer-${key}`);
       el.addEventListener('change', (e) => {
         state.layers[key] = e.target.checked;
-        window.dispatchEvent(new CustomEvent('meridian:layerChange', { detail: { layers: { ...state.layers } } }));
+        if (anatomyScene) {
+          anatomyScene.setLayerVisibility({ [key]: state.layers[key] });
+        }
       });
     }
 
     dom.toggleLeftPanel.addEventListener('click', () => {
-      const open = !dom.leftPanel.classList.contains('is-open');
-      closeMobileDrawers();
-      if (open) {
-        dom.leftPanel.classList.add('is-open');
-        dom.toggleLeftPanel.setAttribute('aria-expanded', 'true');
+      if (dom.leftPanel.classList.contains('is-open')) {
+        closeMobileDrawers();
+      } else {
+        openMobileDrawer(dom.leftPanel, dom.toggleLeftPanel);
       }
     });
 
     dom.toggleRightPanel.addEventListener('click', () => {
-      const open = !dom.rightPanel.classList.contains('is-open');
-      closeMobileDrawers();
-      if (open) {
-        dom.rightPanel.classList.add('is-open');
-        dom.toggleRightPanel.setAttribute('aria-expanded', 'true');
+      if (dom.rightPanel.classList.contains('is-open')) {
+        closeMobileDrawers();
+      } else {
+        openMobileDrawer(dom.rightPanel, dom.toggleRightPanel);
       }
     });
 
-    // 後続タスク(anatomy_scene.js / flow_engine.js)連携用ブリッジ公開
+    dom.drawerBackdrop.addEventListener('click', closeMobileDrawers);
+
+    // キーボードショートカット（学習操作の快適化）
+    window.addEventListener('keydown', (e) => {
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
+      if (e.key === 'Escape') {
+        closeMobileDrawers();
+      } else if (e.key === ' ' && tag !== 'BUTTON') {
+        e.preventDefault();
+        dom.btnPlayPause.click();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stepDelta(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        stepDelta(1);
+      }
+    });
+
+    // 初期描画 & 3Dエンジン起動
+    renderMeridianList();
+    renderCameraPresets();
+    renderDetail();
+    init3DEngine();
+
+    // デバッグ・検証・拡張用ブリッジ公開
     window.__MERIDIAN_UI__ = {
       state,
       dom,
+      get anatomyScene() { return anatomyScene; },
+      get flowEngine() { return flowEngine; },
       selectMeridian,
       stepDelta,
       setMode,
       renderDetail,
       renderMeridianList,
     };
-
-    // 初期描画
-    renderMeridianList();
-    renderCameraPresets();
-    renderDetail();
   </script>
 </body>
 </html>
