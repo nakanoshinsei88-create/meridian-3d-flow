@@ -530,13 +530,16 @@ function buildHumanSilhouette(xrayMat) {
   group.add(spineMesh);
 
   const vertebraCount = 20;
+  const torusAxis = new THREE.Vector3(0, 0, 1);
+  const spineTangent = new THREE.Vector3();
   for (let i = 1; i < vertebraCount; i++) {
     const t = i / vertebraCount;
     const p = spineCurve.getPointAt(t);
+    spineCurve.getTangentAt(t, spineTangent).normalize();
     const r = THREE.MathUtils.lerp(0.009, 0.014, t);
     const disc = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0014, 6, 14), spineMat);
     disc.position.copy(p);
-    disc.rotation.x = Math.PI / 2;
+    disc.quaternion.setFromUnitVectors(torusAxis, spineTangent);
     group.add(disc);
   }
 
@@ -835,13 +838,20 @@ function buildOrgansAndZones() {
 
     const diaGeo = new THREE.SphereGeometry(1, 32, 14, 0, Math.PI * 2, 0, Math.PI * 0.44);
     const pos = diaGeo.attributes.position;
+    const minRimY = Math.cos(Math.PI * 0.44);
+    const ySpan = Math.max(1e-4, 1 - minRimY);
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const y = pos.getY(i);
       const z = pos.getZ(i);
-      // 右側（x<0, 肝臓上）をわずかに高く、中央腱を少し窪ませる
-      const domeBoost = (x < 0 ? 0.012 : 0.005) * Math.sin(Math.abs(x) * Math.PI);
-      pos.setXYZ(i, x * 0.136, (y - 0.82) * 0.18 + domeBoost, z * 0.092);
+      const normH = Math.max(0, Math.min(1, (y - minRimY) / ySpan));
+      // 右側（x<0, 肝臓上）をわずかに高く、中央腱（心底面）を少し窪ませ、裾が肝・胃・脾にめり込まない高さに配置
+      const lobeWave = Math.sin(Math.min(1, Math.abs(x) * 1.15) * Math.PI);
+      const domeBoost = (x < 0 ? 0.011 : 0.005) * lobeWave * normH;
+      const centralSaddle = -0.004 * Math.exp(-(x * x) / 0.08) * normH;
+      const costalSlope = z * 0.006 * (1 - normH);
+      const offsetY = -0.018 + normH * 0.038 + domeBoost + centralSaddle + costalSlope;
+      pos.setXYZ(i, x * 0.136, offsetY, z * 0.092);
     }
     diaGeo.computeVertexNormals();
     const diaMesh = new THREE.Mesh(diaGeo, mat);
@@ -863,15 +873,17 @@ function buildOrgansAndZones() {
     const meshes = [];
 
     // 喉頭＋気管主幹
+    const tracheaPts = [
+      [0, 0.635, 0.028],
+      [0, 0.600, 0.028],
+      [0, 0.545, 0.024],
+      [0, 0.488, 0.015],
+    ];
+    const tracheaRadii = [0.013, 0.016, 0.011, 0.011];
     const tracheaMesh = new THREE.Mesh(
       createTaperedTubeGeometry(
-        [
-          [0, 0.635, 0.028],
-          [0, 0.600, 0.028],
-          [0, 0.545, 0.024],
-          [0, 0.488, 0.015],
-        ],
-        (t) => sampleStops([0.013, 0.016, 0.011, 0.011], t),
+        tracheaPts,
+        (t) => sampleStops(tracheaRadii, t),
         18,
         14,
         true
@@ -901,11 +913,23 @@ function buildOrgansAndZones() {
       meshes.push(bronchus);
     }
 
-    // 気管軟骨輪ヒント
-    for (let y = 0.505; y <= 0.585; y += 0.014) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0018, 6, 16), mat);
-      ring.position.set(0, y, 0.023);
-      ring.rotation.x = Math.PI / 2;
+    // 気管軟骨輪ヒント（気管主幹カーブの位置・接線に整列）
+    const tracheaCurve = new THREE.CatmullRomCurve3(
+      tracheaPts.map((p) => new THREE.Vector3(p[0], p[1], p[2])),
+      false,
+      'catmullrom',
+      0.5
+    );
+    const ringAxis = new THREE.Vector3(0, 0, 1);
+    const ringTangent = new THREE.Vector3();
+    for (let i = 0; i < 6; i++) {
+      const t = 0.32 + (i / 5) * 0.56;
+      const pt = tracheaCurve.getPointAt(t);
+      tracheaCurve.getTangentAt(t, ringTangent).normalize();
+      const ringRadius = sampleStops(tracheaRadii, t) + 0.0008;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(ringRadius, 0.0017, 6, 16), mat);
+      ring.position.copy(pt);
+      ring.quaternion.setFromUnitVectors(ringAxis, ringTangent);
       g.add(ring);
       meshes.push(ring);
     }
@@ -1457,6 +1481,9 @@ export class AnatomyScene {
     const { group: silhouetteGroup, spineMat } = buildHumanSilhouette(this.xrayMaterial);
     this.silhouetteGroup = silhouetteGroup;
     this.spineMaterial = spineMat;
+    this.silhouetteGroup.traverse((obj) => {
+      if (obj.isMesh) obj.renderOrder = 5;
+    });
     this.scene.add(this.silhouetteGroup);
 
     // 9. 臓腑・三焦モデル
@@ -1464,6 +1491,15 @@ export class AnatomyScene {
     this.organsGroup = organsGroup;
     this.sanjiaoGroup = sanjiaoGroup;
     this.organRegistry = registry;
+    for (const [id, entry] of this.organRegistry.entries()) {
+      const order = id === 'pericardium' ? 3 : (id === 'lungs' || id === 'diaphragm') ? 2 : 1;
+      for (const m of entry.meshes) {
+        m.renderOrder = order;
+      }
+    }
+    this.sanjiaoGroup.traverse((obj) => {
+      if (obj.isMesh) obj.renderOrder = 4;
+    });
     this.scene.add(this.organsGroup);
     this.scene.add(this.sanjiaoGroup);
 
