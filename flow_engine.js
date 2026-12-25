@@ -211,7 +211,9 @@ function createDashedBeadGroup(curve, color, beadRadius = 0.0022) {
     const pos = curve.getPointAt(t);
     curve.getTangentAt(t, tangent);
     dummy.position.copy(pos);
-    dummy.lookAt(pos.clone().add(tangent));
+    if (tangent.lengthSq() > 1e-8) {
+      dummy.lookAt(pos.clone().add(tangent));
+    }
     // 進行方向にわずかに伸ばして破線ダッシュ感を出す
     dummy.scale.set(0.85, 0.85, 2.1);
     dummy.updateMatrix();
@@ -262,23 +264,42 @@ function computeSegmentCameraFocus(segment) {
   box.getSize(size);
   const span = Math.max(size.length(), 0.16);
 
-  // 背面判定（膀胱経・大椎・肩甲部・肘頭後面など）
+  // 背面・上肢・足底判定（膀胱経・腎経・小腸経・三焦経など）
   let avgZ = 0;
   let avgX = 0;
+  let minZ = Infinity;
+  let minY = Infinity;
+  let backPointCount = 0;
   for (const p of segment.points) {
     avgZ += p[2];
     avgX += p[0];
+    if (p[2] < minZ) minZ = p[2];
+    if (p[1] < minY) minY = p[1];
+    if (p[2] < -0.015) backPointCount++;
   }
   avgZ /= segment.points.length;
   avgX /= segment.points.length;
+  const backRatio = backPointCount / segment.points.length;
 
-  const isBackSide = avgZ < -0.018 && segment.pathType === 'surface';
   const isUpperLimb = avgX > 0.21;
+  const isBackSide =
+    segment.pathType === 'surface' &&
+    !isUpperLimb &&
+    (avgZ < -0.015 || (backRatio >= 0.5 && minZ < -0.03));
+  const isPosteriorArm =
+    segment.pathType === 'surface' &&
+    isUpperLimb &&
+    backRatio >= 0.35 &&
+    minZ <= -0.02;
+  const isFootRegion = minY < -0.78 && center.y < -0.5;
   const dist = THREE.MathUtils.clamp(0.56 + span * 1.18, 0.60, 1.58);
 
   let offset;
   if (isBackSide) {
-    offset = new THREE.Vector3(avgX > 0.08 ? 0.26 : 0.18, 0.08, -dist);
+    const yOff = isFootRegion ? 0.02 : 0.08;
+    offset = new THREE.Vector3(avgX > 0.08 ? 0.26 : 0.18, yOff, -dist);
+  } else if (isPosteriorArm) {
+    offset = new THREE.Vector3(0.36, 0.06, -dist * 0.72);
   } else if (isUpperLimb) {
     offset = new THREE.Vector3(0.32, 0.06, dist * 0.88);
   } else if (segment.pathType === 'internal') {
@@ -710,6 +731,7 @@ export class FlowEngine {
     this._syncParticleColors(baseColor);
 
     const clampedIdx = Math.max(0, Math.min(startSegmentIndex, this.segmentVisuals.length - 1));
+    this.segmentIndex = -1;
     this.setSegment(clampedIdx, 0, {
       focusCamera: opts.focusCamera ?? true,
       immediateCamera: opts.immediateCamera ?? false,
@@ -1161,12 +1183,29 @@ export class FlowEngine {
     // 「絡う」時は対象臓器・三焦エリアの外周を周回する小粒子を表示
     const activeOrganKey = this._getActiveOrganAnchorKey(vis.data, localT);
     const activeAnchor = activeOrganKey ? ORGAN_ANCHORS[activeOrganKey] : null;
+    let resolvedCenter = null;
+    let isPairedSide = false;
+    if (activeAnchor) {
+      if (Array.isArray(activeAnchor.leftCenter) && Array.isArray(activeAnchor.rightCenter)) {
+        const leftC = new THREE.Vector3(...activeAnchor.leftCenter);
+        const rightC = new THREE.Vector3(...activeAnchor.rightCenter);
+        resolvedCenter = headPos.distanceToSquared(leftC) <= headPos.distanceToSquared(rightC) ? leftC : rightC;
+        isPairedSide = true;
+      } else if (Array.isArray(activeAnchor.center)) {
+        resolvedCenter = new THREE.Vector3(...activeAnchor.center);
+      }
+    }
+
     if (isLuo && activeAnchor) {
-      const center = new THREE.Vector3(...(activeAnchor.center || [0, 0.2, 0]));
+      const center = resolvedCenter || new THREE.Vector3(0, 0.2, 0);
       const hasBounds = Array.isArray(activeAnchor.bounds) && activeAnchor.bounds.length === 3;
-      const rx = hasBounds ? activeAnchor.bounds[0] * 0.51 : (activeAnchor.radius || 0.05) * 1.06;
+      const pairedScale = isPairedSide
+        ? (activeAnchor.id === 'lungs' ? 0.78 : activeAnchor.id === 'kidneys' ? 0.86 : 1.0)
+        : 1.0;
+      const baseR = (activeAnchor.radius || 0.05) * 1.06 * pairedScale;
+      const rx = hasBounds ? activeAnchor.bounds[0] * 0.51 : baseR;
       const ry = hasBounds ? activeAnchor.bounds[1] * 0.34 : (activeAnchor.radius || 0.05) * 0.58;
-      const rz = hasBounds ? activeAnchor.bounds[2] * 0.51 : (activeAnchor.radius || 0.05) * 1.06;
+      const rz = hasBounds ? activeAnchor.bounds[2] * 0.51 : baseR;
       for (const lp of this.luoOrbitParticles) {
         lp.mesh.visible = true;
         const ang = elapsed * 1.8 + lp.phase;
@@ -1185,8 +1224,8 @@ export class FlowEngine {
     }
 
     // 「属する」時は対象臓器の中心への直接接続ライン＋中心パルスを表示
-    if (isBelong && activeAnchor?.center) {
-      const organCenter = new THREE.Vector3(...activeAnchor.center);
+    if (isBelong && resolvedCenter) {
+      const organCenter = resolvedCenter;
       this.belongCenterPulse.visible = true;
       this.belongCenterPulse.position.copy(organCenter);
       this.belongCenterPulse.scale.setScalar(0.85 + 0.35 * Math.sin(elapsed * 5.2));
