@@ -263,7 +263,7 @@
       border-radius: var(--radius-lg);
       box-shadow: var(--shadow-panel);
       overflow: hidden;
-      transition: transform 0.24s ease, opacity 0.24s ease;
+      transition: transform 0.24s ease, opacity 0.24s ease, visibility 0.24s ease;
     }
 
     .left-panel {
@@ -730,6 +730,17 @@
       flex-shrink: 0;
     }
 
+    .hud-order {
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-primary);
+      flex-shrink: 0;
+    }
+
     .hud-meridian {
       font-size: 12.5px;
       font-weight: 700;
@@ -744,10 +755,19 @@
     }
 
     .hud-step {
+      min-width: 0;
       font-size: 12px;
       color: var(--text-secondary);
+      white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+
+    .hud-baton {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      flex-shrink: 0;
     }
 
     .hud-tag {
@@ -840,7 +860,7 @@
       }
     }
 
-    /* 低画面高デバイス向け（11.6" Chromebook 1024x600・横向き端末など） */
+    /* 低画面高デバイス向け（11.6" Chromebook 1024x600・1280x720ノートなど） */
     @media (max-height: 760px) {
       .left-panel {
         overflow-y: auto;
@@ -848,17 +868,27 @@
       }
 
       .left-panel .panel-section {
-        padding: 9px 12px;
+        padding: 8px 12px;
         flex-shrink: 0;
       }
 
       .meridian-list-wrap {
         flex: 0 0 auto;
-        min-height: 196px;
-        max-height: 44dvh;
+        min-height: 172px;
+        max-height: 36dvh;
+      }
+
+      .meridian-item {
+        padding: 5px 8px;
+      }
+
+      .preset-btn {
+        padding: 3px 7px;
+        font-size: 11px;
       }
 
       .right-panel .detail-header {
+        flex-shrink: 0;
         padding: 10px 12px;
         gap: 5px;
       }
@@ -871,10 +901,19 @@
         padding: 10px 12px;
         gap: 10px;
       }
+
+      .textbook-box {
+        max-height: 138px;
+        overflow-y: auto;
+        padding: 8px 10px;
+        font-size: 12.5px;
+        line-height: 1.62;
+        scrollbar-width: thin;
+      }
     }
 
-    /* モバイル・タブレット向け (<= 820px) */
-    @media (max-width: 820px) {
+    /* モバイル・タブレット・スマホ横向き向け (<= 820px または低画面高 <= 520px) */
+    @media (max-width: 820px), (max-height: 520px) {
       .mobile-toggles {
         display: flex;
       }
@@ -901,13 +940,14 @@
 
       .side-panel {
         top: calc(var(--header-h) + 8px);
-        bottom: 98px;
-        width: min(320px, calc(100vw - 24px));
+        bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+        width: min(336px, calc(100vw - 24px));
       }
 
       .left-panel {
         transform: translateX(calc(-100% - 24px));
         opacity: 0;
+        visibility: hidden;
         pointer-events: none;
         overflow-y: auto;
         overscroll-behavior: contain;
@@ -915,30 +955,33 @@
 
       .left-panel .meridian-list-wrap {
         flex: 0 0 auto;
-        min-height: 192px;
-        max-height: 42dvh;
+        min-height: 176px;
+        max-height: 40dvh;
       }
 
       .left-panel.is-open {
         transform: translateX(0);
         opacity: 1;
+        visibility: visible;
         pointer-events: auto;
       }
 
       .right-panel {
         transform: translateX(calc(100% + 24px));
         opacity: 0;
+        visibility: hidden;
         pointer-events: none;
       }
 
       .right-panel.is-open {
         transform: translateX(0);
         opacity: 1;
+        visibility: visible;
         pointer-events: auto;
       }
 
       .playback-dock {
-        bottom: 10px;
+        bottom: calc(10px + env(safe-area-inset-bottom, 0px));
         padding: 8px 10px;
         flex-wrap: wrap;
         gap: 8px;
@@ -951,6 +994,49 @@
 
       .dock-controls {
         flex: 1;
+      }
+    }
+
+    /* スマホ横向き（幅は広いが高さが極めて低い端末） */
+    @media (max-height: 520px) and (min-width: 521px) {
+      .side-panel {
+        bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+      }
+
+      .right-panel {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+
+      .right-panel .detail-body {
+        flex: 0 0 auto;
+        overflow: visible;
+      }
+
+      .right-panel .textbook-box {
+        max-height: none;
+        overflow: visible;
+      }
+
+      .playback-dock {
+        bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+        padding: 6px 12px;
+        flex-wrap: nowrap;
+      }
+
+      .progress-wrap {
+        order: 0;
+        flex-basis: auto;
+      }
+
+      .dock-controls {
+        flex: 0 0 auto;
+      }
+    }
+
+    @media (max-width: 600px) {
+      .hud-baton {
+        display: none;
       }
     }
 
@@ -991,9 +1077,11 @@
     <!-- ビューポート上部HUD -->
     <div id="viewport-hud" class="viewport-hud" aria-live="polite">
       <span id="hud-dot" class="hud-dot"></span>
+      <span id="hud-order" class="hud-order" hidden>01/12</span>
       <span id="hud-meridian" class="hud-meridian">手の太陰肺経</span>
       <span class="hud-sep" aria-hidden="true">›</span>
       <span id="hud-step" class="hud-step">Step 1</span>
+      <span id="hud-baton" class="hud-baton" hidden>→ 大腸経</span>
       <span id="hud-tag" class="hud-tag" data-state="internal">体内</span>
     </div>
 
@@ -1177,8 +1265,10 @@
       canvasContainer: document.getElementById('canvas-container'),
       canvasPlaceholder: document.getElementById('canvas-placeholder'),
       hudDot: document.getElementById('hud-dot'),
+      hudOrder: document.getElementById('hud-order'),
       hudMeridian: document.getElementById('hud-meridian'),
       hudStep: document.getElementById('hud-step'),
+      hudBaton: document.getElementById('hud-baton'),
       hudTag: document.getElementById('hud-tag'),
       meridianList: document.getElementById('meridian-list'),
       meridianCountLabel: document.getElementById('meridian-count-label'),
@@ -1217,6 +1307,7 @@
     let anatomyScene = null;
     let flowEngine = null;
     let isScrubbing = false;
+    let renderedSegmentMeridianId = null;
 
     function formatOrganName(organKey) {
       if (!organKey) return '—';
@@ -1281,38 +1372,60 @@
     function updateViewportHud(meridian, seg) {
       dom.hudDot.style.background = meridian.color;
       dom.hudDot.style.boxShadow = `0 0 8px ${meridian.color}`;
+      const isContinuous = state.mode === 'continuous';
+      dom.hudOrder.hidden = !isContinuous;
+      if (isContinuous) {
+        dom.hudOrder.textContent = `${String(meridian.order).padStart(2, '0')}/${MERIDIANS.length}`;
+      }
       dom.hudMeridian.textContent = meridian.name;
       dom.hudStep.textContent = `Step ${state.segmentIndex + 1}/${meridian.segments.length}: ${seg.label}`;
+      dom.hudBaton.hidden = !isContinuous;
+      if (isContinuous) {
+        const nextM = getNextMeridian(meridian.id);
+        dom.hudBaton.textContent = `→ ${nextM.shortName}`;
+      }
       dom.hudTag.dataset.state = seg.pathType;
       dom.hudTag.textContent = seg.pathType === 'internal' ? '体内透視' : '体表';
     }
 
     function renderMeridianList(scrollToActive = false) {
-      dom.meridianList.innerHTML = '';
+      const existingBtns = dom.meridianList.querySelectorAll('.meridian-item');
       let activeBtn = null;
-      for (const m of MERIDIANS) {
-        const isActive = m.id === state.meridianId;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `meridian-item${isActive ? ' active' : ''}`;
-        btn.setAttribute('role', 'option');
-        btn.setAttribute('aria-selected', String(isActive));
-        btn.dataset.meridianId = m.id;
-        btn.innerHTML = `
-          <span class="meridian-order">${String(m.order).padStart(2, '0')}</span>
-          <span class="meridian-dot" style="background:${m.color};box-shadow:0 0 8px ${m.color}88;"></span>
-          <span class="meridian-meta">
-            <span class="meridian-name">${escapeHtml(m.name)}</span>
-            <span class="meridian-sub">属:${escapeHtml(formatOrganName(m.belongOrgan))} ／ 絡:${escapeHtml(formatOrganName(m.luoOrgan))}</span>
-          </span>
-        `;
-        btn.addEventListener('click', () => {
-          selectMeridian(m.id, 0);
-          closeMobileDrawers();
+
+      if (existingBtns.length === MERIDIANS.length) {
+        existingBtns.forEach((btn) => {
+          const isActive = btn.dataset.meridianId === state.meridianId;
+          btn.classList.toggle('active', isActive);
+          btn.setAttribute('aria-selected', String(isActive));
+          if (isActive) activeBtn = btn;
         });
-        dom.meridianList.appendChild(btn);
-        if (isActive) activeBtn = btn;
+      } else {
+        dom.meridianList.innerHTML = '';
+        for (const m of MERIDIANS) {
+          const isActive = m.id === state.meridianId;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `meridian-item${isActive ? ' active' : ''}`;
+          btn.setAttribute('role', 'option');
+          btn.setAttribute('aria-selected', String(isActive));
+          btn.dataset.meridianId = m.id;
+          btn.innerHTML = `
+            <span class="meridian-order">${String(m.order).padStart(2, '0')}</span>
+            <span class="meridian-dot" style="background:${m.color};box-shadow:0 0 8px ${m.color}88;"></span>
+            <span class="meridian-meta">
+              <span class="meridian-name">${escapeHtml(m.name)}</span>
+              <span class="meridian-sub">属:${escapeHtml(formatOrganName(m.belongOrgan))} ／ 絡:${escapeHtml(formatOrganName(m.luoOrgan))}</span>
+            </span>
+          `;
+          btn.addEventListener('click', () => {
+            selectMeridian(m.id, 0);
+            closeMobileDrawers();
+          });
+          dom.meridianList.appendChild(btn);
+          if (isActive) activeBtn = btn;
+        }
       }
+
       const activeIdx = MERIDIANS.findIndex((m) => m.id === state.meridianId);
       dom.meridianCountLabel.textContent = `${activeIdx + 1} / ${MERIDIANS.length}`;
 
@@ -1322,11 +1435,23 @@
     }
 
     function renderCameraPresets() {
+      const existingBtns = dom.cameraPresets.querySelectorAll('.preset-btn');
+      if (existingBtns.length === CAMERA_PRESETS.length) {
+        existingBtns.forEach((btn) => {
+          const isActive = btn.dataset.presetId === state.activePreset;
+          btn.classList.toggle('active', isActive);
+          btn.setAttribute('aria-pressed', String(isActive));
+        });
+        return;
+      }
+
       dom.cameraPresets.innerHTML = '';
       for (const preset of CAMERA_PRESETS) {
+        const isActive = preset.id === state.activePreset;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `preset-btn${preset.id === state.activePreset ? ' active' : ''}`;
+        btn.className = `preset-btn${isActive ? ' active' : ''}`;
+        btn.setAttribute('aria-pressed', String(isActive));
         btn.textContent = preset.label;
         btn.dataset.presetId = preset.id;
         btn.addEventListener('click', () => {
@@ -1389,27 +1514,54 @@
         dom.textbookContent.appendChild(p);
       });
 
-      // ステップ一覧
+      // ステップ一覧（同一経脈内のステップ移動時は既存DOMを保ちキーボードフォーカスを維持）
       dom.segmentCounter.textContent = `${state.segmentIndex + 1} / ${meridian.segments.length}`;
-      dom.segmentList.innerHTML = '';
-      meridian.segments.forEach((item, idx) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `segment-btn${idx === state.segmentIndex ? ' active' : ''}`;
-        const tags = [
-          item.pathType === 'internal' ? '体内' : '体表',
-          item.relation === 'belong' ? '属' : item.relation === 'luo' ? '絡' : null,
-          item.isBranch ? '支脈' : '本経',
-        ].filter(Boolean).join(' · ');
-        btn.innerHTML = `
-          <span class="segment-meta">Step ${idx + 1} ／ ${escapeHtml(tags)}</span>
-          <span class="segment-label">${escapeHtml(item.label)}</span>
-        `;
-        btn.addEventListener('click', () => {
-          selectMeridian(meridian.id, idx);
+      const existingSegBtns = dom.segmentList.querySelectorAll('.segment-btn');
+      let activeStepBtn = null;
+
+      if (
+        renderedSegmentMeridianId === meridian.id &&
+        existingSegBtns.length === meridian.segments.length
+      ) {
+        existingSegBtns.forEach((btn, idx) => {
+          const isActive = idx === state.segmentIndex;
+          btn.classList.toggle('active', isActive);
+          if (isActive) {
+            btn.setAttribute('aria-current', 'step');
+            activeStepBtn = btn;
+          } else {
+            btn.removeAttribute('aria-current');
+          }
         });
-        dom.segmentList.appendChild(btn);
-      });
+      } else {
+        renderedSegmentMeridianId = meridian.id;
+        dom.segmentList.innerHTML = '';
+        meridian.segments.forEach((item, idx) => {
+          const isActive = idx === state.segmentIndex;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `segment-btn${isActive ? ' active' : ''}`;
+          if (isActive) btn.setAttribute('aria-current', 'step');
+          const tags = [
+            item.pathType === 'internal' ? '体内' : '体表',
+            item.relation === 'belong' ? '属' : item.relation === 'luo' ? '絡' : null,
+            item.isBranch ? '支脈' : '本経',
+          ].filter(Boolean).join(' · ');
+          btn.innerHTML = `
+            <span class="segment-meta">Step ${idx + 1} ／ ${escapeHtml(tags)}</span>
+            <span class="segment-label">${escapeHtml(item.label)}</span>
+          `;
+          btn.addEventListener('click', () => {
+            selectMeridian(meridian.id, idx);
+          });
+          dom.segmentList.appendChild(btn);
+          if (isActive) activeStepBtn = btn;
+        });
+      }
+
+      if (activeStepBtn) {
+        activeStepBtn.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
 
       // FlowEngine 未初期化時のみステップ比からスライダーを更新
       if (!flowEngine && !isScrubbing) {
@@ -1420,13 +1572,22 @@
       }
     }
 
+    function formatProgressLabel(pct) {
+      const rounded = Math.round(pct);
+      if (state.mode === 'continuous') {
+        const meridian = getMeridianById(state.meridianId);
+        return `${meridian.order}/${MERIDIANS.length} · ${rounded}%`;
+      }
+      return `${rounded}%`;
+    }
+
     function syncProgressDisplay(progress01) {
       const pct = Math.max(0, Math.min(100, progress01 * 100));
       state.progress = Math.round(pct);
       if (!isScrubbing) {
         dom.progressSlider.value = pct.toFixed(1);
       }
-      dom.progressPercent.textContent = `${Math.round(pct)}%`;
+      dom.progressPercent.textContent = formatProgressLabel(pct);
     }
 
     function syncPlayState(isPlaying) {
@@ -1477,12 +1638,23 @@
       }
     }
 
+    const desktopMedia = window.matchMedia('(min-width: 821px) and (min-height: 521px)');
+
+    function syncDrawerAccessibility() {
+      const isDesktop = desktopMedia.matches;
+      const leftOpen = dom.leftPanel.classList.contains('is-open');
+      const rightOpen = dom.rightPanel.classList.contains('is-open');
+      dom.leftPanel.setAttribute('aria-hidden', String(!isDesktop && !leftOpen));
+      dom.rightPanel.setAttribute('aria-hidden', String(!isDesktop && !rightOpen));
+    }
+
     function setMode(mode) {
       state.mode = mode === 'continuous' ? 'continuous' : 'individual';
       dom.modeIndividual.setAttribute('aria-pressed', String(state.mode === 'individual'));
       dom.modeContinuous.setAttribute('aria-pressed', String(state.mode === 'continuous'));
       if (flowEngine) {
         flowEngine.setMode(state.mode);
+        syncProgressDisplay(flowEngine.getProgress());
       }
       renderDetail();
     }
@@ -1493,6 +1665,7 @@
       dom.drawerBackdrop.classList.remove('is-open');
       dom.toggleLeftPanel.setAttribute('aria-expanded', 'false');
       dom.toggleRightPanel.setAttribute('aria-expanded', 'false');
+      syncDrawerAccessibility();
     }
 
     function openMobileDrawer(panel, toggleBtn) {
@@ -1500,6 +1673,7 @@
       panel.classList.add('is-open');
       dom.drawerBackdrop.classList.add('is-open');
       toggleBtn.setAttribute('aria-expanded', 'true');
+      syncDrawerAccessibility();
     }
 
     // 3D エンジン初期化 & イベント統合
@@ -1537,6 +1711,14 @@
             }
           });
         }
+
+        // 自動追従カメラ移動時もカメラプリセットの選択表示を同期解除
+        flowEngine.on('cameraAutoFocus', () => {
+          if (state.activePreset !== null) {
+            state.activePreset = null;
+            renderCameraPresets();
+          }
+        });
 
         // FlowEngine → UI 同期
         flowEngine.on('meridianChange', ({ meridian, segmentIndex }) => {
@@ -1622,7 +1804,7 @@
     });
     dom.progressSlider.addEventListener('input', (e) => {
       const pct = Number(e.target.value);
-      dom.progressPercent.textContent = `${Math.round(pct)}%`;
+      dom.progressPercent.textContent = formatProgressLabel(pct);
       if (flowEngine) {
         flowEngine.setProgress(pct / 100);
       } else {
@@ -1679,10 +1861,11 @@
     document.getElementById('close-left-drawer')?.addEventListener('click', closeMobileDrawers);
     document.getElementById('close-right-drawer')?.addEventListener('click', closeMobileDrawers);
 
-    const desktopMedia = window.matchMedia('(min-width: 821px)');
     desktopMedia.addEventListener('change', (e) => {
       if (e.matches) closeMobileDrawers();
+      else syncDrawerAccessibility();
     });
+    syncDrawerAccessibility();
 
     // キーボードショートカット（学習操作の快適化）
     window.addEventListener('keydown', (e) => {

@@ -211,7 +211,11 @@ function createDashedBeadGroup(curve, color, beadRadius = 0.0022) {
     const pos = curve.getPointAt(t);
     curve.getTangentAt(t, tangent);
     dummy.position.copy(pos);
-    dummy.lookAt(pos.clone().add(tangent));
+    if (tangent.lengthSq() > 1e-8) {
+      dummy.lookAt(pos.clone().add(tangent));
+    } else {
+      dummy.rotation.set(0, 0, 0);
+    }
     // 進行方向にわずかに伸ばして破線ダッシュ感を出す
     dummy.scale.set(0.85, 0.85, 2.1);
     dummy.updateMatrix();
@@ -241,18 +245,38 @@ function createDashedBeadGroup(curve, color, beadRadius = 0.0022) {
 }
 
 /**
+ * 対臓器（肺・腎・目系）で参照点に近い側の臓器中心座標を返す
+ */
+function resolveOrganAnchorCenter(anchor, refPos = null) {
+  if (!anchor) return null;
+  if (anchor.leftCenter && anchor.rightCenter && refPos) {
+    const left = new THREE.Vector3(...anchor.leftCenter);
+    const right = new THREE.Vector3(...anchor.rightCenter);
+    return refPos.distanceToSquared(left) <= refPos.distanceToSquared(right) ? left : right;
+  }
+  return anchor.center ? new THREE.Vector3(...anchor.center) : null;
+}
+
+/**
  * セグメントの3Dバウンディング・位置特徴から最適カメラターゲットとオフセットを算出
  */
 function computeSegmentCameraFocus(segment) {
   const box = new THREE.Box3();
+  const avgPt = new THREE.Vector3();
   for (const p of segment.points) {
-    box.expandByPoint(new THREE.Vector3(p[0], p[1], p[2]));
+    const v = new THREE.Vector3(p[0], p[1], p[2]);
+    box.expandByPoint(v);
+    avgPt.add(v);
   }
-  // 対象臓器が指定されている場合は臓器中心も考慮
+  if (segment.points.length > 0) {
+    avgPt.divideScalar(segment.points.length);
+  }
+  // 対象臓器が指定されている場合は臓器中心も考慮（対臓器は流注側を優先）
   if (segment.targetOrgan && !Array.isArray(segment.targetOrgan)) {
     const anchor = ORGAN_ANCHORS[segment.targetOrgan];
-    if (anchor?.center) {
-      box.expandByPoint(new THREE.Vector3(...anchor.center));
+    const resolved = resolveOrganAnchorCenter(anchor, avgPt);
+    if (resolved) {
+      box.expandByPoint(resolved);
     }
   }
 
@@ -356,6 +380,7 @@ export class FlowEngine {
       progress: new Set(),
       playStateChange: new Set(),
       complete: new Set(),
+      cameraAutoFocus: new Set(),
     };
 
     // OrbitControls イベント監視
@@ -533,6 +558,7 @@ export class FlowEngine {
     const meridian = getMeridianById(meridianId);
     const prevId = this.currentMeridian?.id;
     this.currentMeridian = meridian;
+    this.segmentIndex = -1;
 
     // 既存グループ破棄
     while (this.flowGroup.children.length > 0) {
@@ -980,6 +1006,7 @@ export class FlowEngine {
     const { center, offset } = computeSegmentCameraFocus(segment);
     this._lastAutoFollowTarget.copy(center);
     this.anatomyScene.focusCameraOnPoint(center, offset, immediate);
+    this._emit('cameraAutoFocus', { segment });
   }
 
   // --------------------------------------------------------------------------
@@ -1000,14 +1027,15 @@ export class FlowEngine {
       this.segmentTime += dt * this.speed;
 
       if (this.segmentTime >= activeVis.duration) {
+        const allowAutoFocus = this._manualOverrideCooldown <= 0;
         // 次ステップまたは次経脈へバトンタッチ
         if (this.segmentIndex + 1 < this.segmentVisuals.length) {
-          this.setSegment(this.segmentIndex + 1, 0, { focusCamera: true });
+          this.setSegment(this.segmentIndex + 1, 0, { focusCamera: allowAutoFocus });
         } else if (this.mode === 'continuous') {
           const nextM = getNextMeridian(this.currentMeridian.id);
-          this.loadMeridian(nextM.id, 0, { focusCamera: true });
+          this.loadMeridian(nextM.id, 0, { focusCamera: allowAutoFocus });
         } else if (this.loopIndividual) {
-          this.setSegment(0, 0, { focusCamera: true });
+          this.setSegment(0, 0, { focusCamera: allowAutoFocus });
         } else {
           this.segmentTime = activeVis.duration;
           this.isPlaying = false;
@@ -1049,6 +1077,7 @@ export class FlowEngine {
         const blendedTarget = this._lastAutoFollowTarget.clone().lerp(headPos, 0.72);
         this._lastAutoFollowTarget.copy(blendedTarget);
         this.anatomyScene.focusCameraOnPoint(blendedTarget, offset, false);
+        this._emit('cameraAutoFocus', { segment: currentVis.data });
       }
     }
   }
@@ -1161,8 +1190,9 @@ export class FlowEngine {
     // 「絡う」時は対象臓器・三焦エリアの外周を周回する小粒子を表示
     const activeOrganKey = this._getActiveOrganAnchorKey(vis.data, localT);
     const activeAnchor = activeOrganKey ? ORGAN_ANCHORS[activeOrganKey] : null;
-    if (isLuo && activeAnchor) {
-      const center = new THREE.Vector3(...(activeAnchor.center || [0, 0.2, 0]));
+    const resolvedCenter = resolveOrganAnchorCenter(activeAnchor, headPos);
+    if (isLuo && activeAnchor && resolvedCenter) {
+      const center = resolvedCenter;
       const hasBounds = Array.isArray(activeAnchor.bounds) && activeAnchor.bounds.length === 3;
       const rx = hasBounds ? activeAnchor.bounds[0] * 0.51 : (activeAnchor.radius || 0.05) * 1.06;
       const ry = hasBounds ? activeAnchor.bounds[1] * 0.34 : (activeAnchor.radius || 0.05) * 0.58;
@@ -1185,8 +1215,8 @@ export class FlowEngine {
     }
 
     // 「属する」時は対象臓器の中心への直接接続ライン＋中心パルスを表示
-    if (isBelong && activeAnchor?.center) {
-      const organCenter = new THREE.Vector3(...activeAnchor.center);
+    if (isBelong && resolvedCenter) {
+      const organCenter = resolvedCenter;
       this.belongCenterPulse.visible = true;
       this.belongCenterPulse.position.copy(organCenter);
       this.belongCenterPulse.scale.setScalar(0.85 + 0.35 * Math.sin(elapsed * 5.2));
