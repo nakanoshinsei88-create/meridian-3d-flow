@@ -1,0 +1,1722 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="東洋医学の十二経脈における体内流注・体表流注・属絡関係・支脈分岐を解剖学的正位3Dモデルで学ぶWebアプリケーション" />
+  <meta name="color-scheme" content="dark" />
+  <title>十二経脈 体内流注 3Dモデル | Meridian 3D Flow</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet" />
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-canvas: #060a10;
+      --bg-panel: rgba(11, 18, 29, 0.82);
+      --bg-panel-solid: #0b121d;
+      --bg-elevated: rgba(20, 31, 48, 0.72);
+      --bg-hover: rgba(56, 189, 248, 0.12);
+      --border-subtle: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --text-primary: #eef4fa;
+      --text-secondary: #9fb0c7;
+      --text-muted: #64748b;
+      --accent-cyan: #38bdf8;
+      --accent-teal: #2dd4bf;
+      --accent-amber: #fbbf24;
+      --accent-rose: #fb7185;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --shadow-panel: 0 12px 32px rgba(0, 0, 0, 0.45);
+      --header-h: 54px;
+      --sidebar-w: 288px;
+      --detail-w: 340px;
+      --font-sans: 'Inter', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* スクロールバーの統一 */
+    .scrollable {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(148, 163, 184, 0.3) transparent;
+    }
+    .scrollable::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .scrollable::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .scrollable::-webkit-scrollbar-thumb {
+      background-color: rgba(148, 163, 184, 0.28);
+      border-radius: 999px;
+    }
+
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      border: 1px solid transparent;
+      background: transparent;
+      transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--accent-cyan);
+      outline-offset: 2px;
+    }
+
+    /* レイアウト骨格 */
+    .app-shell {
+      position: relative;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    /* 3D ビューポート背景 */
+    #canvas-container {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      background: radial-gradient(circle at 50% 42%, #0e1726 0%, #060a10 72%);
+    }
+
+    .canvas-placeholder {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      pointer-events: none;
+      color: var(--text-secondary);
+    }
+
+    .canvas-placeholder-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin: 0 0 6px;
+    }
+
+    .canvas-placeholder-sub {
+      font-size: 12.5px;
+      max-width: 340px;
+      color: var(--text-muted);
+      margin: 0;
+    }
+
+    /* ヘッダー */
+    .top-header {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: var(--header-h);
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 14px;
+      background: var(--bg-panel);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: var(--accent-cyan);
+      font-weight: 700;
+      font-size: 13px;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .mode-switch {
+      display: inline-flex;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border-subtle);
+      border-radius: 9px;
+      padding: 3px;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+
+    .mode-btn {
+      padding: 5px 11px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .mode-btn[aria-pressed='true'] {
+      background: rgba(56, 189, 248, 0.18);
+      color: var(--text-primary);
+      border-color: rgba(56, 189, 248, 0.35);
+    }
+
+    .mobile-toggles {
+      display: none;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .icon-toggle-btn {
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .icon-toggle-btn[aria-expanded='true'] {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+
+    /* 左右サイドパネル */
+    .side-panel {
+      position: fixed;
+      top: calc(var(--header-h) + 12px);
+      bottom: 84px;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-panel);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-panel);
+      overflow: hidden;
+      transition: transform 0.24s ease, opacity 0.24s ease;
+    }
+
+    .left-panel {
+      left: 12px;
+      width: var(--sidebar-w);
+    }
+
+    .right-panel {
+      right: 12px;
+      width: var(--detail-w);
+    }
+
+    .panel-section {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .panel-section:last-child {
+      border-bottom: none;
+    }
+
+    .panel-heading {
+      margin: 0 0 8px;
+      font-size: 11.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* 12経脈リスト */
+    .meridian-list-wrap {
+      flex: 1 1 auto;
+      min-height: 140px;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .meridian-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      text-align: left;
+      background: transparent;
+      border: 1px solid transparent;
+    }
+
+    .meridian-item:hover {
+      background: var(--bg-hover);
+    }
+
+    .meridian-item.active {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: rgba(56, 189, 248, 0.35);
+    }
+
+    .meridian-order {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+
+    .meridian-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .meridian-meta {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .meridian-name {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.35;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .meridian-sub {
+      display: block;
+      font-size: 11px;
+      line-height: 1.3;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .drawer-close-btn {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 500;
+      text-transform: none;
+      letter-spacing: 0;
+      flex-shrink: 0;
+    }
+
+    .drawer-close-btn:hover {
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+
+    /* レイヤー・カメラ設定 */
+    .layer-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px 8px;
+    }
+
+    .checkbox-label {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+    }
+
+    .checkbox-label input {
+      accent-color: var(--accent-cyan);
+      width: 14px;
+      height: 14px;
+      margin: 0;
+      flex-shrink: 0;
+    }
+
+    .preset-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .preset-btn {
+      padding: 4px 8px;
+      font-size: 11.5px;
+      border-radius: 6px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+    }
+
+    .preset-btn:hover {
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+
+    .preset-btn.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: rgba(56, 189, 248, 0.4);
+      color: var(--text-primary);
+    }
+
+    /* 右パネル：教科書解説・ステップ */
+    .detail-header {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .detail-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .detail-title {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+
+    .detail-element {
+      font-size: 11.5px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .organ-relations {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 12px;
+    }
+
+    .relation-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+    }
+
+    .relation-tag strong {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    .status-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .status-badge {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 6px;
+      background: rgba(148, 163, 184, 0.14);
+      color: var(--text-secondary);
+    }
+
+    .status-badge[data-state='internal'] {
+      background: rgba(56, 189, 248, 0.18);
+      color: #7dd3fc;
+    }
+
+    .status-badge[data-state='surface'] {
+      background: rgba(45, 212, 191, 0.16);
+      color: #5eead4;
+    }
+
+    .status-badge[data-relation='belong'] {
+      background: rgba(251, 113, 133, 0.2);
+      color: #fda4af;
+    }
+
+    .status-badge[data-relation='luo'] {
+      background: rgba(251, 191, 36, 0.18);
+      color: #fde68a;
+    }
+
+    .detail-body {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .textbook-box {
+      padding: 11px 12px;
+      border-radius: var(--radius-md);
+      background: rgba(8, 13, 22, 0.72);
+      border: 1px solid var(--border-subtle);
+      font-size: 13px;
+      line-height: 1.75;
+      color: var(--text-secondary);
+    }
+
+    .textbook-box p {
+      margin: 0 0 8px;
+    }
+
+    .textbook-box p:last-child {
+      margin-bottom: 0;
+    }
+
+    .textbook-highlight {
+      background: rgba(56, 189, 248, 0.22);
+      color: var(--text-primary);
+      border-radius: 4px;
+      padding: 1px 3px;
+    }
+
+    .segment-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .segment-btn {
+      width: 100%;
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .segment-btn:hover {
+      background: var(--bg-hover);
+    }
+
+    .segment-btn.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+
+    .segment-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .segment-label {
+      font-size: 12.5px;
+      color: var(--text-primary);
+    }
+
+    /* 下部フローティング再生ドック */
+    .playback-dock {
+      position: fixed;
+      left: 50%;
+      bottom: 14px;
+      transform: translateX(-50%);
+      z-index: 25;
+      width: min(680px, calc(100vw - 24px));
+      padding: 10px 14px;
+      border-radius: var(--radius-lg);
+      background: var(--bg-panel);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-panel);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .dock-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .ctrl-btn {
+      height: 34px;
+      min-width: 34px;
+      padding: 0 10px;
+      border-radius: 8px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .ctrl-btn:hover {
+      border-color: var(--border-strong);
+      background: rgba(56, 189, 248, 0.14);
+    }
+
+    .ctrl-btn.primary {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: rgba(56, 189, 248, 0.45);
+      min-width: 68px;
+      font-weight: 600;
+    }
+
+    .progress-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .progress-slider {
+      flex: 1;
+      accent-color: var(--accent-cyan);
+      height: 5px;
+      margin: 0;
+      cursor: pointer;
+    }
+
+    .progress-text {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .speed-select {
+      height: 32px;
+      padding: 0 8px;
+      border-radius: 8px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    /* 3D ビューポート上部HUD（現在流注・連続バトン状態表示） */
+    .viewport-hud {
+      position: fixed;
+      top: calc(var(--header-h) + 12px);
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 15;
+      max-width: calc(100vw - var(--sidebar-w) - var(--detail-w) - 48px);
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(11, 18, 29, 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      pointer-events: none;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .hud-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .hud-meridian {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text-primary);
+      flex-shrink: 0;
+    }
+
+    .hud-sep {
+      color: var(--text-muted);
+      font-size: 11px;
+      flex-shrink: 0;
+    }
+
+    .hud-step {
+      font-size: 12px;
+      color: var(--text-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .hud-tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.16);
+      color: #7dd3fc;
+      flex-shrink: 0;
+    }
+
+    .hud-tag[data-state='surface'] {
+      background: rgba(45, 212, 191, 0.16);
+      color: #5eead4;
+    }
+
+    /* 凡例ストリップ（左パネル下部） */
+    .legend-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .legend-swatch {
+      width: 22px;
+      height: 6px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    .legend-swatch.belong {
+      background: #fb7185;
+      box-shadow: 0 0 8px rgba(251, 113, 133, 0.85);
+    }
+
+    .legend-swatch.luo {
+      height: 2px;
+      border-top: 2px dashed #fbbf24;
+      background: transparent;
+    }
+
+    .legend-swatch.branch {
+      width: 10px;
+      height: 10px;
+      margin: 0 6px;
+      border-radius: 50%;
+      border: 2px solid #fef08a;
+      background: rgba(254, 240, 138, 0.25);
+    }
+
+    .controls-hint {
+      margin-top: 8px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    /* モバイル用ドロワー背景 */
+    .drawer-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 18;
+      background: rgba(3, 7, 13, 0.52);
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+    }
+
+    .drawer-backdrop.is-open {
+      display: block;
+    }
+
+    /* Chromebook・小型ノート向け (<= 1120px) */
+    @media (max-width: 1120px) {
+      :root {
+        --sidebar-w: 256px;
+        --detail-w: 292px;
+      }
+
+      .left-panel .panel-section {
+        padding: 10px 12px;
+      }
+    }
+
+    /* 低画面高デバイス向け（11.6" Chromebook 1024x600・横向き端末など） */
+    @media (max-height: 760px) {
+      .left-panel {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+
+      .left-panel .panel-section {
+        padding: 9px 12px;
+        flex-shrink: 0;
+      }
+
+      .meridian-list-wrap {
+        flex: 0 0 auto;
+        min-height: 196px;
+        max-height: 44dvh;
+      }
+
+      .right-panel .detail-header {
+        padding: 10px 12px;
+        gap: 5px;
+      }
+
+      .detail-title {
+        font-size: 15.5px;
+      }
+
+      .detail-body {
+        padding: 10px 12px;
+        gap: 10px;
+      }
+    }
+
+    /* モバイル・タブレット向け (<= 820px) */
+    @media (max-width: 820px) {
+      .mobile-toggles {
+        display: flex;
+      }
+
+      .drawer-close-btn {
+        display: inline-flex;
+      }
+
+      .brand-title {
+        font-size: 13.5px;
+      }
+
+      .mode-btn {
+        padding: 4px 8px;
+        font-size: 11.5px;
+      }
+
+      .viewport-hud {
+        top: calc(var(--header-h) + 8px);
+        max-width: calc(100vw - 24px);
+        padding: 6px 11px;
+        gap: 6px;
+      }
+
+      .side-panel {
+        top: calc(var(--header-h) + 8px);
+        bottom: 98px;
+        width: min(320px, calc(100vw - 24px));
+      }
+
+      .left-panel {
+        transform: translateX(calc(-100% - 24px));
+        opacity: 0;
+        pointer-events: none;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+
+      .left-panel .meridian-list-wrap {
+        flex: 0 0 auto;
+        min-height: 192px;
+        max-height: 42dvh;
+      }
+
+      .left-panel.is-open {
+        transform: translateX(0);
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      .right-panel {
+        transform: translateX(calc(100% + 24px));
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .right-panel.is-open {
+        transform: translateX(0);
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      .playback-dock {
+        bottom: 10px;
+        padding: 8px 10px;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .progress-wrap {
+        order: -1;
+        flex-basis: 100%;
+      }
+
+      .dock-controls {
+        flex: 1;
+      }
+    }
+
+    /* 超狭幅スマートフォン向け (<= 520px) */
+    @media (max-width: 520px) {
+      .top-header {
+        padding: 0 10px;
+        gap: 6px;
+      }
+
+      .brand-title {
+        display: none;
+      }
+
+      .ctrl-btn {
+        padding: 0 8px;
+        font-size: 12px;
+      }
+
+      .ctrl-btn.primary {
+        min-width: 60px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 3D 描画領域 -->
+    <main id="canvas-container" aria-label="十二経脈 3D 解剖モデルビューポート">
+      <div id="canvas-placeholder" class="canvas-placeholder">
+        <p class="canvas-placeholder-title">3D 解剖・流注エンジンを読み込み中…</p>
+        <p class="canvas-placeholder-sub">
+          人体シルエット・臓腑モデル・十二経脈の流注データを初期化しています。
+        </p>
+      </div>
+    </main>
+
+    <!-- ビューポート上部HUD -->
+    <div id="viewport-hud" class="viewport-hud" aria-live="polite">
+      <span id="hud-dot" class="hud-dot"></span>
+      <span id="hud-meridian" class="hud-meridian">手の太陰肺経</span>
+      <span class="hud-sep" aria-hidden="true">›</span>
+      <span id="hud-step" class="hud-step">Step 1</span>
+      <span id="hud-tag" class="hud-tag" data-state="internal">体内</span>
+    </div>
+
+    <!-- 上部ヘッダー -->
+    <header class="top-header">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">経</div>
+        <h1 class="brand-title">十二経脈 体内流注 3D</h1>
+      </div>
+
+      <div class="mode-switch" role="group" aria-label="学習モード切替">
+        <button id="mode-individual" class="mode-btn" type="button" aria-pressed="true">個別学習</button>
+        <button id="mode-continuous" class="mode-btn" type="button" aria-pressed="false">12経脈連続</button>
+      </div>
+
+      <div class="mobile-toggles">
+        <button id="toggle-left-panel" class="icon-toggle-btn" type="button" aria-expanded="false" aria-controls="left-panel">経脈・表示</button>
+        <button id="toggle-right-panel" class="icon-toggle-btn" type="button" aria-expanded="false" aria-controls="right-panel">解説</button>
+      </div>
+    </header>
+
+    <!-- モバイル用ドロワー背景 -->
+    <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
+
+    <!-- 左パネル：経脈選択・レイヤー・カメラ -->
+    <aside id="left-panel" class="side-panel left-panel scrollable" aria-label="経脈一覧と表示設定">
+      <div class="panel-section">
+        <div class="panel-heading" style="margin-bottom:0;">
+          <span>十二経脈（流注順）</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <span id="meridian-count-label">1 / 12</span>
+            <button id="close-left-drawer" class="drawer-close-btn" type="button" aria-label="経脈パネルを閉じる">×</button>
+          </span>
+        </div>
+      </div>
+
+      <div id="meridian-list" class="meridian-list-wrap scrollable" role="listbox" aria-label="経脈リスト"></div>
+
+      <div class="panel-section">
+        <div class="panel-heading">表示レイヤー</div>
+        <div class="layer-grid">
+          <label class="checkbox-label">
+            <input id="layer-silhouette" type="checkbox" checked />
+            <span>人体シルエット</span>
+          </label>
+          <label class="checkbox-label">
+            <input id="layer-organs" type="checkbox" checked />
+            <span>臓腑モデル</span>
+          </label>
+          <label class="checkbox-label">
+            <input id="layer-sanjiao" type="checkbox" checked />
+            <span>三焦エリア枠</span>
+          </label>
+          <label class="checkbox-label">
+            <input id="layer-labels" type="checkbox" checked />
+            <span>経穴・部位ラベル</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="panel-heading">
+          <span>カメラ視点</span>
+          <label class="checkbox-label" style="text-transform:none;letter-spacing:0;font-weight:500;">
+            <input id="auto-camera-toggle" type="checkbox" checked />
+            <span>自動追従</span>
+          </label>
+        </div>
+        <div id="camera-presets" class="preset-grid"></div>
+      </div>
+
+      <div class="panel-section">
+        <div class="panel-heading">流注の凡例</div>
+        <div class="legend-list">
+          <div class="legend-item">
+            <span class="legend-swatch belong" aria-hidden="true"></span>
+            <span>属する：太実線＋臓器中心強発光</span>
+          </div>
+          <div class="legend-item">
+            <span class="legend-swatch luo" aria-hidden="true"></span>
+            <span>絡う：破線＋臓器外周小粒子</span>
+          </div>
+          <div class="legend-item">
+            <span class="legend-swatch branch" aria-hidden="true"></span>
+            <span>支脈分岐ノード ／ 視点: ドラッグ回転</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右パネル：教科書本文・ステップ詳細 -->
+    <aside id="right-panel" class="side-panel right-panel" aria-label="教科書準拠解説と流注ステップ">
+      <div class="panel-section detail-header">
+        <div class="detail-title-row">
+          <h2 id="detail-meridian-name" class="detail-title">手の太陰肺経</h2>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <span id="detail-element" class="detail-element">金・太陰</span>
+            <button id="close-right-drawer" class="drawer-close-btn" type="button" aria-label="解説パネルを閉じる">×</button>
+          </span>
+        </div>
+
+        <div class="organ-relations">
+          <span class="relation-tag">属: <strong id="detail-belong">肺</strong></span>
+          <span class="relation-tag">絡: <strong id="detail-luo">大腸</strong></span>
+          <span class="relation-tag">接続: <strong id="detail-next">手の陽明大腸経</strong></span>
+        </div>
+
+        <div class="status-strip">
+          <span id="badge-path-type" class="status-badge" data-state="internal">体内流注（透視中）</span>
+          <span id="badge-relation" class="status-badge" data-relation="luo">絡う（外周探索）</span>
+          <span id="badge-branch" class="status-badge" hidden>支脈分岐</span>
+        </div>
+      </div>
+
+      <div class="detail-body scrollable">
+        <section aria-label="教科書準拠流注テキスト">
+          <div class="panel-heading">教科書準拠テキスト</div>
+          <div id="textbook-content" class="textbook-box"></div>
+        </section>
+
+        <section aria-label="流注ステップ一覧">
+          <div class="panel-heading">
+            <span>流注ステップ</span>
+            <span id="segment-counter">1 / 4</span>
+          </div>
+          <div id="segment-list" class="segment-list"></div>
+        </section>
+      </div>
+    </aside>
+
+    <!-- 下部再生コントロール -->
+    <footer class="playback-dock" aria-label="流注アニメーション再生操作">
+      <div class="dock-controls">
+        <button id="btn-prev-step" class="ctrl-btn" type="button" aria-label="前のステップ">◀ 前</button>
+        <button id="btn-play-pause" class="ctrl-btn primary" type="button" aria-pressed="false" aria-label="再生または一時停止">再生</button>
+        <button id="btn-next-step" class="ctrl-btn" type="button" aria-label="次のステップ">次 ▶</button>
+        <button id="btn-reset" class="ctrl-btn" type="button" aria-label="先頭へリセット">↺</button>
+      </div>
+
+      <div class="progress-wrap">
+        <input id="progress-slider" class="progress-slider" type="range" min="0" max="100" step="0.1" value="0" aria-label="流注進行度" />
+        <span id="progress-percent" class="progress-text">0%</span>
+      </div>
+
+      <select id="speed-select" class="speed-select" aria-label="再生速度">
+        <option value="0.5">0.5x</option>
+        <option value="1" selected>1.0x</option>
+        <option value="1.5">1.5x</option>
+        <option value="2">2.0x</option>
+      </select>
+    </footer>
+  </div>
+
+  <script type="module">
+    import {
+      MERIDIANS,
+      ORGAN_ANCHORS,
+      CAMERA_PRESETS,
+      getMeridianById,
+      getNextMeridian,
+    } from './meridians_data.js';
+
+    const state = {
+      mode: 'individual', // 'individual' | 'continuous'
+      meridianId: MERIDIANS[0].id,
+      segmentIndex: 0,
+      isPlaying: false,
+      speed: 1,
+      progress: 0,
+      activePreset: 'full_front',
+      autoCamera: true,
+      layers: {
+        silhouette: true,
+        organs: true,
+        sanjiao: true,
+        labels: true,
+      },
+    };
+
+    const dom = {
+      canvasContainer: document.getElementById('canvas-container'),
+      canvasPlaceholder: document.getElementById('canvas-placeholder'),
+      hudDot: document.getElementById('hud-dot'),
+      hudMeridian: document.getElementById('hud-meridian'),
+      hudStep: document.getElementById('hud-step'),
+      hudTag: document.getElementById('hud-tag'),
+      meridianList: document.getElementById('meridian-list'),
+      meridianCountLabel: document.getElementById('meridian-count-label'),
+      cameraPresets: document.getElementById('camera-presets'),
+      detailName: document.getElementById('detail-meridian-name'),
+      detailElement: document.getElementById('detail-element'),
+      detailBelong: document.getElementById('detail-belong'),
+      detailLuo: document.getElementById('detail-luo'),
+      detailNext: document.getElementById('detail-next'),
+      badgePathType: document.getElementById('badge-path-type'),
+      badgeRelation: document.getElementById('badge-relation'),
+      badgeBranch: document.getElementById('badge-branch'),
+      textbookContent: document.getElementById('textbook-content'),
+      segmentCounter: document.getElementById('segment-counter'),
+      segmentList: document.getElementById('segment-list'),
+      modeIndividual: document.getElementById('mode-individual'),
+      modeContinuous: document.getElementById('mode-continuous'),
+      btnPrevStep: document.getElementById('btn-prev-step'),
+      btnPlayPause: document.getElementById('btn-play-pause'),
+      btnNextStep: document.getElementById('btn-next-step'),
+      btnReset: document.getElementById('btn-reset'),
+      progressSlider: document.getElementById('progress-slider'),
+      progressPercent: document.getElementById('progress-percent'),
+      speedSelect: document.getElementById('speed-select'),
+      leftPanel: document.getElementById('left-panel'),
+      rightPanel: document.getElementById('right-panel'),
+      drawerBackdrop: document.getElementById('drawer-backdrop'),
+      toggleLeftPanel: document.getElementById('toggle-left-panel'),
+      toggleRightPanel: document.getElementById('toggle-right-panel'),
+      autoCameraToggle: document.getElementById('auto-camera-toggle'),
+    };
+
+    const SANJIAO_LABEL = '三焦（上・中・下焦）';
+    const SANJIAO_KEYS = ['sanjiao_upper', 'sanjiao_middle', 'sanjiao_lower'];
+
+    let anatomyScene = null;
+    let flowEngine = null;
+    let isScrubbing = false;
+
+    function formatOrganName(organKey) {
+      if (!organKey) return '—';
+      if (organKey === 'sanjiao') return SANJIAO_LABEL;
+      if (Array.isArray(organKey)) {
+        if (
+          organKey.length === 3 &&
+          organKey[0] === 'sanjiao_upper' &&
+          organKey[2] === 'sanjiao_lower'
+        ) {
+          return SANJIAO_LABEL;
+        }
+        return organKey.map((k) => ORGAN_ANCHORS[k]?.name || k).join('・');
+      }
+      return ORGAN_ANCHORS[organKey]?.name || organKey;
+    }
+
+    function getActiveSanjiaoLabel(targetOrgan) {
+      if (!Array.isArray(targetOrgan) || !anatomyScene?.organRegistry) {
+        return formatOrganName(targetOrgan);
+      }
+      // 三焦通過中は現在もっとも強く発光しているエリア名を表示
+      const activeZones = [];
+      for (const k of SANJIAO_KEYS) {
+        const entry = anatomyScene.organRegistry.get(k);
+        if (entry && entry.targetMode !== 'none') {
+          activeZones.push({ key: k, mode: entry.targetMode, intensity: entry.targetIntensity });
+        }
+      }
+      if (activeZones.length === 0) return formatOrganName(targetOrgan);
+      const current = activeZones[activeZones.length - 1];
+      return ORGAN_ANCHORS[current.key]?.name || formatOrganName(targetOrgan);
+    }
+
+    function escapeHtml(str) {
+      return str
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;');
+    }
+
+    function updateRelationBadge(seg) {
+      if (seg.relation === 'belong') {
+        dom.badgeRelation.hidden = false;
+        dom.badgeRelation.dataset.relation = 'belong';
+        const label = Array.isArray(seg.targetOrgan)
+          ? getActiveSanjiaoLabel(seg.targetOrgan)
+          : formatOrganName(seg.targetOrgan);
+        dom.badgeRelation.textContent = `属する（${label}・中心発光）`;
+      } else if (seg.relation === 'luo') {
+        dom.badgeRelation.hidden = false;
+        dom.badgeRelation.dataset.relation = 'luo';
+        const label = Array.isArray(seg.targetOrgan)
+          ? getActiveSanjiaoLabel(seg.targetOrgan)
+          : formatOrganName(seg.targetOrgan);
+        dom.badgeRelation.textContent = `絡う（${label}・外周）`;
+      } else {
+        dom.badgeRelation.hidden = true;
+      }
+    }
+
+    function updateViewportHud(meridian, seg) {
+      dom.hudDot.style.background = meridian.color;
+      dom.hudDot.style.boxShadow = `0 0 8px ${meridian.color}`;
+      dom.hudMeridian.textContent = meridian.name;
+      dom.hudStep.textContent = `Step ${state.segmentIndex + 1}/${meridian.segments.length}: ${seg.label}`;
+      dom.hudTag.dataset.state = seg.pathType;
+      dom.hudTag.textContent = seg.pathType === 'internal' ? '体内透視' : '体表';
+    }
+
+    function renderMeridianList(scrollToActive = false) {
+      dom.meridianList.innerHTML = '';
+      let activeBtn = null;
+      for (const m of MERIDIANS) {
+        const isActive = m.id === state.meridianId;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `meridian-item${isActive ? ' active' : ''}`;
+        btn.setAttribute('role', 'option');
+        btn.setAttribute('aria-selected', String(isActive));
+        btn.dataset.meridianId = m.id;
+        btn.innerHTML = `
+          <span class="meridian-order">${String(m.order).padStart(2, '0')}</span>
+          <span class="meridian-dot" style="background:${m.color};box-shadow:0 0 8px ${m.color}88;"></span>
+          <span class="meridian-meta">
+            <span class="meridian-name">${escapeHtml(m.name)}</span>
+            <span class="meridian-sub">属:${escapeHtml(formatOrganName(m.belongOrgan))} ／ 絡:${escapeHtml(formatOrganName(m.luoOrgan))}</span>
+          </span>
+        `;
+        btn.addEventListener('click', () => {
+          selectMeridian(m.id, 0);
+          closeMobileDrawers();
+        });
+        dom.meridianList.appendChild(btn);
+        if (isActive) activeBtn = btn;
+      }
+      const activeIdx = MERIDIANS.findIndex((m) => m.id === state.meridianId);
+      dom.meridianCountLabel.textContent = `${activeIdx + 1} / ${MERIDIANS.length}`;
+
+      if (scrollToActive && activeBtn) {
+        activeBtn.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+    }
+
+    function renderCameraPresets() {
+      dom.cameraPresets.innerHTML = '';
+      for (const preset of CAMERA_PRESETS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `preset-btn${preset.id === state.activePreset ? ' active' : ''}`;
+        btn.textContent = preset.label;
+        btn.dataset.presetId = preset.id;
+        btn.addEventListener('click', () => {
+          state.activePreset = preset.id;
+          renderCameraPresets();
+          if (flowEngine) {
+            flowEngine.notifyManualCameraMove(2.5);
+          }
+          if (anatomyScene) {
+            anatomyScene.focusCameraPreset(preset);
+          }
+          closeMobileDrawers();
+        });
+        dom.cameraPresets.appendChild(btn);
+      }
+    }
+
+    function renderDetail() {
+      const meridian = getMeridianById(state.meridianId);
+      const seg = meridian.segments[state.segmentIndex] || meridian.segments[0];
+
+      dom.detailName.textContent = meridian.name;
+      dom.detailName.style.color = meridian.color;
+      dom.detailElement.textContent = `${meridian.element}・${meridian.yinYang}`;
+      dom.detailBelong.textContent = formatOrganName(meridian.belongOrgan);
+      dom.detailLuo.textContent = formatOrganName(meridian.luoOrgan);
+      dom.detailNext.textContent = state.mode === 'continuous'
+        ? `${meridian.nextMeridianName}（自動接続）`
+        : meridian.nextMeridianName;
+
+      // 状態バッジ
+      const isInternal = seg.pathType === 'internal';
+      dom.badgePathType.dataset.state = seg.pathType;
+      dom.badgePathType.textContent = isInternal ? '体内流注（透視中）' : '体表流注';
+
+      updateRelationBadge(seg);
+      updateViewportHud(meridian, seg);
+
+      dom.badgeBranch.hidden = !seg.isBranch;
+      if (seg.connectsToNext) {
+        dom.badgeBranch.hidden = false;
+        dom.badgeBranch.textContent = seg.isBranch
+          ? `支脈分岐 → ${meridian.nextMeridianName}`
+          : `→ ${meridian.nextMeridianName}へ接続`;
+      } else if (seg.isBranch) {
+        dom.badgeBranch.textContent = '支脈分岐';
+      }
+
+      // 教科書テキストと現在文節のハイライト
+      dom.textbookContent.innerHTML = '';
+      meridian.textbookText.forEach((paragraph, pIdx) => {
+        const p = document.createElement('p');
+        if (pIdx === seg.textIndex && seg.textRef && paragraph.includes(seg.textRef)) {
+          const safePara = escapeHtml(paragraph);
+          const safeRef = escapeHtml(seg.textRef);
+          p.innerHTML = safePara.replace(safeRef, `<mark class="textbook-highlight">${safeRef}</mark>`);
+        } else {
+          p.textContent = paragraph;
+        }
+        dom.textbookContent.appendChild(p);
+      });
+
+      // ステップ一覧
+      dom.segmentCounter.textContent = `${state.segmentIndex + 1} / ${meridian.segments.length}`;
+      dom.segmentList.innerHTML = '';
+      meridian.segments.forEach((item, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `segment-btn${idx === state.segmentIndex ? ' active' : ''}`;
+        const tags = [
+          item.pathType === 'internal' ? '体内' : '体表',
+          item.relation === 'belong' ? '属' : item.relation === 'luo' ? '絡' : null,
+          item.isBranch ? '支脈' : '本経',
+        ].filter(Boolean).join(' · ');
+        btn.innerHTML = `
+          <span class="segment-meta">Step ${idx + 1} ／ ${escapeHtml(tags)}</span>
+          <span class="segment-label">${escapeHtml(item.label)}</span>
+        `;
+        btn.addEventListener('click', () => {
+          selectMeridian(meridian.id, idx);
+        });
+        dom.segmentList.appendChild(btn);
+      });
+
+      // FlowEngine 未初期化時のみステップ比からスライダーを更新
+      if (!flowEngine && !isScrubbing) {
+        const ratio = meridian.segments.length > 1
+          ? Math.round((state.segmentIndex / (meridian.segments.length - 1)) * 100)
+          : 0;
+        syncProgressDisplay(ratio / 100);
+      }
+    }
+
+    function syncProgressDisplay(progress01) {
+      const pct = Math.max(0, Math.min(100, progress01 * 100));
+      state.progress = Math.round(pct);
+      if (!isScrubbing) {
+        dom.progressSlider.value = pct.toFixed(1);
+      }
+      dom.progressPercent.textContent = `${Math.round(pct)}%`;
+    }
+
+    function syncPlayState(isPlaying) {
+      state.isPlaying = isPlaying;
+      dom.btnPlayPause.textContent = isPlaying ? '一時停止' : '再生';
+      dom.btnPlayPause.setAttribute('aria-pressed', String(isPlaying));
+    }
+
+    function selectMeridian(meridianId, segmentIndex = 0) {
+      const m = getMeridianById(meridianId);
+      const clampedSeg = Math.max(0, Math.min(segmentIndex, m.segments.length - 1));
+      if (flowEngine) {
+        if (m.id !== flowEngine.currentMeridian.id) {
+          flowEngine.loadMeridian(m.id, clampedSeg, { focusCamera: true });
+        } else {
+          flowEngine.setSegment(clampedSeg, 0, { focusCamera: true });
+        }
+        return;
+      }
+      state.meridianId = m.id;
+      state.segmentIndex = clampedSeg;
+      renderMeridianList(true);
+      renderDetail();
+    }
+
+    function stepDelta(delta) {
+      if (flowEngine) {
+        flowEngine.stepDelta(delta);
+        return;
+      }
+      const current = getMeridianById(state.meridianId);
+      const nextIdx = state.segmentIndex + delta;
+      if (nextIdx >= 0 && nextIdx < current.segments.length) {
+        selectMeridian(current.id, nextIdx);
+        return;
+      }
+      if (state.mode === 'continuous') {
+        if (nextIdx >= current.segments.length) {
+          const nextM = getNextMeridian(current.id);
+          selectMeridian(nextM.id, 0);
+        } else {
+          const curOrderIdx = MERIDIANS.findIndex((m) => m.id === current.id);
+          const prevM = MERIDIANS[(curOrderIdx - 1 + MERIDIANS.length) % MERIDIANS.length];
+          selectMeridian(prevM.id, prevM.segments.length - 1);
+        }
+      } else {
+        selectMeridian(current.id, Math.max(0, Math.min(nextIdx, current.segments.length - 1)));
+      }
+    }
+
+    function setMode(mode) {
+      state.mode = mode === 'continuous' ? 'continuous' : 'individual';
+      dom.modeIndividual.setAttribute('aria-pressed', String(state.mode === 'individual'));
+      dom.modeContinuous.setAttribute('aria-pressed', String(state.mode === 'continuous'));
+      if (flowEngine) {
+        flowEngine.setMode(state.mode);
+      }
+      renderDetail();
+    }
+
+    function closeMobileDrawers() {
+      dom.leftPanel.classList.remove('is-open');
+      dom.rightPanel.classList.remove('is-open');
+      dom.drawerBackdrop.classList.remove('is-open');
+      dom.toggleLeftPanel.setAttribute('aria-expanded', 'false');
+      dom.toggleRightPanel.setAttribute('aria-expanded', 'false');
+    }
+
+    function openMobileDrawer(panel, toggleBtn) {
+      closeMobileDrawers();
+      panel.classList.add('is-open');
+      dom.drawerBackdrop.classList.add('is-open');
+      toggleBtn.setAttribute('aria-expanded', 'true');
+    }
+
+    // 3D エンジン初期化 & イベント統合
+    async function init3DEngine() {
+      try {
+        const [{ createAnatomyScene }, { createFlowEngine }] = await Promise.all([
+          import('./anatomy_scene.js'),
+          import('./flow_engine.js'),
+        ]);
+
+        anatomyScene = createAnatomyScene(dom.canvasContainer);
+        anatomyScene.setLayerVisibility(state.layers);
+
+        flowEngine = createFlowEngine(anatomyScene, {
+          mode: state.mode,
+          initialMeridianId: state.meridianId,
+          speed: state.speed,
+          autoCamera: state.autoCamera,
+          bindWindowEvents: false,
+        });
+
+        if (state.segmentIndex > 0) {
+          flowEngine.setSegment(state.segmentIndex, 0, { focusCamera: true });
+        }
+        if (state.isPlaying) {
+          flowEngine.play();
+        }
+
+        // OrbitControls 手動操作時はカメラプリセットの選択表示を解除
+        if (anatomyScene.controls) {
+          anatomyScene.controls.addEventListener('start', () => {
+            if (state.activePreset !== null) {
+              state.activePreset = null;
+              renderCameraPresets();
+            }
+          });
+        }
+
+        // FlowEngine → UI 同期
+        flowEngine.on('meridianChange', ({ meridian, segmentIndex }) => {
+          state.meridianId = meridian.id;
+          state.segmentIndex = segmentIndex;
+          renderMeridianList(true);
+          renderDetail();
+        });
+
+        flowEngine.on('stepChange', ({ meridian, segmentIndex }) => {
+          const meridianChanged = state.meridianId !== meridian.id;
+          state.meridianId = meridian.id;
+          state.segmentIndex = segmentIndex;
+          if (meridianChanged) {
+            renderMeridianList(true);
+          }
+          renderDetail();
+        });
+
+        flowEngine.on('progress', ({ progress, meridian, segmentIndex }) => {
+          syncProgressDisplay(progress);
+          const seg = meridian.segments[segmentIndex];
+          if (seg && Array.isArray(seg.targetOrgan)) {
+            updateRelationBadge(seg);
+          }
+        });
+
+        flowEngine.on('playStateChange', ({ isPlaying }) => {
+          syncPlayState(isPlaying);
+        });
+
+        flowEngine.on('complete', () => {
+          syncPlayState(false);
+          syncProgressDisplay(1);
+        });
+
+        // プレースホルダー解除
+        dom.canvasPlaceholder.hidden = true;
+        syncProgressDisplay(flowEngine.getProgress());
+      } catch (err) {
+        console.error('3D エンジンの初期化に失敗しました:', err);
+        dom.canvasPlaceholder.hidden = false;
+        const titleEl = dom.canvasPlaceholder.querySelector('.canvas-placeholder-title');
+        const subEl = dom.canvasPlaceholder.querySelector('.canvas-placeholder-sub');
+        if (titleEl) titleEl.textContent = '3D ビューポートの初期化に失敗しました';
+        if (subEl) {
+          subEl.textContent = `WebGL または Three.js の読み込みを確認してください (${err?.message || err})`;
+        }
+      }
+    }
+
+    // UI イベント接続
+    dom.modeIndividual.addEventListener('click', () => setMode('individual'));
+    dom.modeContinuous.addEventListener('click', () => setMode('continuous'));
+    dom.btnPrevStep.addEventListener('click', () => stepDelta(-1));
+    dom.btnNextStep.addEventListener('click', () => stepDelta(1));
+
+    dom.btnReset.addEventListener('click', () => {
+      if (flowEngine) {
+        flowEngine.reset();
+      } else {
+        syncPlayState(false);
+        selectMeridian(state.mode === 'continuous' ? MERIDIANS[0].id : state.meridianId, 0);
+      }
+    });
+
+    dom.btnPlayPause.addEventListener('click', () => {
+      if (flowEngine) {
+        flowEngine.togglePlay();
+      } else {
+        syncPlayState(!state.isPlaying);
+      }
+    });
+
+    dom.progressSlider.addEventListener('pointerdown', () => {
+      isScrubbing = true;
+    });
+    window.addEventListener('pointerup', () => {
+      isScrubbing = false;
+    });
+    dom.progressSlider.addEventListener('change', () => {
+      isScrubbing = false;
+    });
+    dom.progressSlider.addEventListener('input', (e) => {
+      const pct = Number(e.target.value);
+      dom.progressPercent.textContent = `${Math.round(pct)}%`;
+      if (flowEngine) {
+        flowEngine.setProgress(pct / 100);
+      } else {
+        const m = getMeridianById(state.meridianId);
+        const targetIdx = Math.round((pct / 100) * Math.max(0, m.segments.length - 1));
+        if (targetIdx !== state.segmentIndex) {
+          state.segmentIndex = targetIdx;
+          renderDetail();
+        }
+      }
+    });
+
+    dom.speedSelect.addEventListener('change', (e) => {
+      state.speed = Number(e.target.value);
+      if (flowEngine) {
+        flowEngine.setSpeed(state.speed);
+      }
+    });
+
+    dom.autoCameraToggle.addEventListener('change', (e) => {
+      state.autoCamera = e.target.checked;
+      if (flowEngine) {
+        flowEngine.setAutoCamera(state.autoCamera);
+      }
+    });
+
+    for (const key of ['silhouette', 'organs', 'sanjiao', 'labels']) {
+      const el = document.getElementById(`layer-${key}`);
+      el.addEventListener('change', (e) => {
+        state.layers[key] = e.target.checked;
+        if (anatomyScene) {
+          anatomyScene.setLayerVisibility({ [key]: state.layers[key] });
+        }
+      });
+    }
+
+    dom.toggleLeftPanel.addEventListener('click', () => {
+      if (dom.leftPanel.classList.contains('is-open')) {
+        closeMobileDrawers();
+      } else {
+        openMobileDrawer(dom.leftPanel, dom.toggleLeftPanel);
+      }
+    });
+
+    dom.toggleRightPanel.addEventListener('click', () => {
+      if (dom.rightPanel.classList.contains('is-open')) {
+        closeMobileDrawers();
+      } else {
+        openMobileDrawer(dom.rightPanel, dom.toggleRightPanel);
+      }
+    });
+
+    dom.drawerBackdrop.addEventListener('click', closeMobileDrawers);
+    document.getElementById('close-left-drawer')?.addEventListener('click', closeMobileDrawers);
+    document.getElementById('close-right-drawer')?.addEventListener('click', closeMobileDrawers);
+
+    const desktopMedia = window.matchMedia('(min-width: 821px)');
+    desktopMedia.addEventListener('change', (e) => {
+      if (e.matches) closeMobileDrawers();
+    });
+
+    // キーボードショートカット（学習操作の快適化）
+    window.addEventListener('keydown', (e) => {
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
+      if (e.key === 'Escape') {
+        closeMobileDrawers();
+      } else if (e.key === ' ' && tag !== 'BUTTON') {
+        e.preventDefault();
+        dom.btnPlayPause.click();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stepDelta(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        stepDelta(1);
+      }
+    });
+
+    // 初期描画 & 3Dエンジン起動
+    renderMeridianList();
+    renderCameraPresets();
+    renderDetail();
+    init3DEngine();
+
+    // デバッグ・検証・拡張用ブリッジ公開
+    window.__MERIDIAN_UI__ = {
+      state,
+      dom,
+      get anatomyScene() { return anatomyScene; },
+      get flowEngine() { return flowEngine; },
+      selectMeridian,
+      stepDelta,
+      setMode,
+      renderDetail,
+      renderMeridianList,
+    };
+  </script>
+</body>
+</html>
