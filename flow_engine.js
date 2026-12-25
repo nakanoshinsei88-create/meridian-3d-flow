@@ -118,7 +118,7 @@ function createAcupointLabelSprite(text, accentHex) {
   ctx.strokeStyle = cssAccent;
   ctx.stroke();
 
-  ctx.fillStyle = '#eef4fa';
+  ctx.fillStyle = '#cbd5e1';
   ctx.fillText(text, w / 2, h / 2 + 1);
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -128,13 +128,13 @@ function createAcupointLabelSprite(text, accentHex) {
   const material = new THREE.SpriteMaterial({
     map: texture,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.88,
     depthTest: false,
     depthWrite: false,
   });
 
   const sprite = new THREE.Sprite(material);
-  const worldScale = 0.00145;
+  const worldScale = 0.00098;
   sprite.scale.set(logicalW * worldScale, logicalH * worldScale, 1);
   sprite.renderOrder = 20;
   return sprite;
@@ -913,7 +913,14 @@ export class FlowEngine {
 
     if (!segment.targetOrgan) return;
 
-    const highlightMode = segment.relation === 'luo' ? 'luo' : 'belong';
+    const highlightMode =
+      segment.relation === 'belong'
+        ? 'belong'
+        : segment.relation === 'luo'
+          ? 'luo'
+          : 'pass';
+    const highlightIntensity =
+      highlightMode === 'belong' ? 1.0 : highlightMode === 'luo' ? 0.95 : 0.85;
 
     if (Array.isArray(segment.targetOrgan)) {
       // 「三焦を絡う／属する」場合は上・中・下の3エリアを順に通過・発光させる
@@ -922,14 +929,14 @@ export class FlowEngine {
         const pt = this.segmentVisuals[this.segmentIndex]?.curve.getPointAt(localT);
         const y = pt ? pt.y : 0.45;
         if (y > 0.345) {
-          this.anatomyScene.highlightOrgan('sanjiao_upper', highlightMode, 1.2);
+          this.anatomyScene.highlightOrgan('sanjiao_upper', highlightMode, 1.1);
         } else if (y > 0.145) {
           this.anatomyScene.highlightOrgan('sanjiao_upper', 'luo', 0.45);
-          this.anatomyScene.highlightOrgan('sanjiao_middle', highlightMode, 1.2);
+          this.anatomyScene.highlightOrgan('sanjiao_middle', highlightMode, 1.1);
         } else {
           this.anatomyScene.highlightOrgan('sanjiao_upper', 'luo', 0.40);
           this.anatomyScene.highlightOrgan('sanjiao_middle', 'luo', 0.45);
-          this.anatomyScene.highlightOrgan('sanjiao_lower', highlightMode, 1.2);
+          this.anatomyScene.highlightOrgan('sanjiao_lower', highlightMode, 1.1);
         }
       } else {
         const activeZoneIdx = Math.min(
@@ -941,12 +948,12 @@ export class FlowEngine {
           this.anatomyScene.highlightOrgan(
             zones[i],
             isCurrent ? highlightMode : 'luo',
-            isCurrent ? 1.2 : 0.45
+            isCurrent ? 1.1 : 0.45
           );
         }
       }
     } else {
-      this.anatomyScene.highlightOrgan(segment.targetOrgan, highlightMode, 1.15);
+      this.anatomyScene.highlightOrgan(segment.targetOrgan, highlightMode, highlightIntensity);
     }
   }
 

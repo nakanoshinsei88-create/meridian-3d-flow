@@ -26,7 +26,7 @@ import { BODY_PROPORTIONS, ORGAN_ANCHORS, CAMERA_PRESETS } from './meridians_dat
  * @param {number} radialSegments
  * @returns {THREE.BufferGeometry}
  */
-function createLoftedBodyGeometry(rings, radialSegments = 40) {
+function createLoftedBodyGeometry(rings, radialSegments = 44) {
   const positions = [];
   const uvs = [];
   const indices = [];
@@ -40,6 +40,10 @@ function createLoftedBodyGeometry(rings, radialSegments = 40) {
     const cx = ring.cx || 0;
     const cz = ring.cz || 0;
     const spineGroove = ring.spineGroove || 0;
+    const pecFullness = ring.pecFullness || 0;
+    const backFullness = ring.backFullness || 0;
+    const sternumDip = ring.sternumDip || 0;
+    const frontFlat = ring.frontFlat || 0;
 
     for (let s = 0; s <= radialSegments; s++) {
       const u = s / radialSegments;
@@ -51,10 +55,33 @@ function createLoftedBodyGeometry(rings, radialSegments = 40) {
       const rz = sinT >= 0 ? ring.rzFront : ring.rzBack;
       let z = cz + rz * sinT;
 
-      // 背面正中の軽い脊柱溝表現
-      if (sinT < -0.5 && spineGroove > 0) {
-        const backFactor = Math.pow((-sinT - 0.5) / 0.5, 2);
-        z += spineGroove * backFactor;
+      // 前面：大胸筋・鎖骨下・腹部の自然な立体丸みと胸骨正中溝
+      if (sinT > 0.15) {
+        const frontW = Math.pow((sinT - 0.15) / 0.85, 1.4);
+        if (pecFullness > 0) {
+          const lobe = Math.sin(Math.min(1, Math.abs(cosT) / 0.78) * Math.PI);
+          z += pecFullness * lobe * frontW;
+        }
+        if (sternumDip > 0 && Math.abs(cosT) < 0.35) {
+          const centerW = Math.pow(1 - Math.abs(cosT) / 0.35, 2);
+          z -= sternumDip * centerW * frontW;
+        }
+        if (frontFlat > 0) {
+          z -= frontFlat * Math.pow(sinT, 3);
+        }
+      }
+
+      // 背面：肩甲骨・臀部の左右膨隆と脊柱正中溝
+      if (sinT < -0.15) {
+        const backW = Math.pow((-sinT - 0.15) / 0.85, 1.3);
+        if (backFullness > 0) {
+          const lobe = Math.sin(Math.min(1, Math.abs(cosT) / 0.82) * Math.PI);
+          z -= backFullness * lobe * backW;
+        }
+        if (sinT < -0.45 && spineGroove > 0) {
+          const grooveW = Math.pow((-sinT - 0.45) / 0.55, 2) * Math.pow(Math.max(0, 1 - Math.abs(cosT) / 0.38), 1.6);
+          z += spineGroove * grooveW;
+        }
       }
 
       positions.push(x, ring.y, z);
@@ -230,11 +257,12 @@ function sampleStops(stops, t) {
 function createSilhouetteShaderMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: {
-      uBaseColor: { value: new THREE.Color(0x0f2742) },
+      uBaseColor: { value: new THREE.Color(0x0d2238) },
+      uShadeColor: { value: new THREE.Color(0x1f496e) },
       uRimColor: { value: new THREE.Color(0x5eead4) },
-      uOpacity: { value: 0.10 },
-      uRimStrength: { value: 0.56 },
-      uRimPower: { value: 2.35 },
+      uOpacity: { value: 0.12 },
+      uRimStrength: { value: 0.48 },
+      uRimPower: { value: 2.45 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorldNormal;
@@ -249,6 +277,7 @@ function createSilhouetteShaderMaterial() {
     `,
     fragmentShader: /* glsl */ `
       uniform vec3 uBaseColor;
+      uniform vec3 uShadeColor;
       uniform vec3 uRimColor;
       uniform float uOpacity;
       uniform float uRimStrength;
@@ -263,8 +292,15 @@ function createSilhouetteShaderMaterial() {
         float ndotv = abs(dot(n, v));
         float fresnel = pow(clamp(1.0 - ndotv, 0.0, 1.0), uRimPower);
 
-        vec3 color = mix(uBaseColor, uRimColor, clamp(fresnel * 1.15, 0.0, 1.0));
-        float alpha = clamp(uOpacity + fresnel * uRimStrength, 0.0, 0.82);
+        // 解剖学的な起伏（胸郭・鎖骨・肩・四肢の陰影）を柔らかく表現
+        vec3 keyDir = normalize(vec3(0.45, 0.65, 0.62));
+        float diff = clamp(dot(n, keyDir) * 0.5 + 0.5, 0.0, 1.0);
+        vec3 bodyColor = mix(uBaseColor, uShadeColor, pow(diff, 1.5) * 0.85);
+        vec3 color = mix(bodyColor, uRimColor, clamp(fresnel * 0.92, 0.0, 0.82));
+
+        // Bloom 閾値を超えない落ち着いた輝度に抑える
+        color = min(color, vec3(0.68));
+        float alpha = clamp(uOpacity + fresnel * uRimStrength + diff * uOpacity * 0.25, 0.0, 0.72);
 
         gl_FragColor = vec4(color, alpha);
       }
@@ -279,70 +315,102 @@ function buildHumanSilhouette(xrayMat) {
   const group = new THREE.Group();
   group.name = 'human-silhouette';
 
-  // 1. 体幹（骨盤底 y=-0.065 〜 頸部 y=0.69）
+  // 1. 体幹（骨盤底 y=-0.068 〜 上頸部 y=0.692）高解像度アナトミーロフト
   const torsoRings = [
-    { y: -0.065, rx: 0.118, rzFront: 0.078, rzBack: 0.088, spineGroove: 0.008 },
-    { y: 0.00, rx: 0.155, rzFront: 0.095, rzBack: 0.095, spineGroove: 0.012 },
-    { y: 0.08, rx: 0.146, rzFront: 0.100, rzBack: 0.088, spineGroove: 0.012 },
-    { y: 0.18, rx: 0.136, rzFront: 0.110, rzBack: 0.084, spineGroove: 0.014 },
-    { y: 0.28, rx: 0.142, rzFront: 0.112, rzBack: 0.088, spineGroove: 0.012 },
-    { y: 0.38, rx: 0.156, rzFront: 0.115, rzBack: 0.094, spineGroove: 0.012 },
-    { y: 0.45, rx: 0.164, rzFront: 0.118, rzBack: 0.096, spineGroove: 0.010 },
-    { y: 0.52, rx: 0.168, rzFront: 0.092, rzBack: 0.094, spineGroove: 0.008 },
-    { y: 0.57, rx: 0.138, rzFront: 0.064, rzBack: 0.078, spineGroove: 0.006 },
-    { y: 0.60, rx: 0.062, rzFront: 0.056, rzBack: 0.058, cz: 0.004 },
-    { y: 0.69, rx: 0.052, rzFront: 0.052, rzBack: 0.054, cz: 0.008 },
+    { y: -0.068, rx: 0.114, rzFront: 0.072, rzBack: 0.088, spineGroove: 0.010, backFullness: 0.010 },
+    { y: -0.025, rx: 0.148, rzFront: 0.088, rzBack: 0.102, spineGroove: 0.014, backFullness: 0.014 },
+    { y: 0.020, rx: 0.156, rzFront: 0.095, rzBack: 0.098, spineGroove: 0.014, backFullness: 0.010 },
+    { y: 0.075, rx: 0.146, rzFront: 0.099, rzBack: 0.090, spineGroove: 0.014 },
+    { y: 0.135, rx: 0.137, rzFront: 0.106, rzBack: 0.085, spineGroove: 0.015 },
+    { y: 0.195, rx: 0.133, rzFront: 0.108, rzBack: 0.084, spineGroove: 0.016, sternumDip: 0.004 },
+    { y: 0.255, rx: 0.139, rzFront: 0.110, rzBack: 0.087, spineGroove: 0.015, sternumDip: 0.005 },
+    { y: 0.315, rx: 0.147, rzFront: 0.112, rzBack: 0.092, spineGroove: 0.014, sternumDip: 0.006 },
+    { y: 0.375, rx: 0.155, rzFront: 0.113, rzBack: 0.096, spineGroove: 0.013, pecFullness: 0.009, sternumDip: 0.007, backFullness: 0.006 },
+    { y: 0.435, rx: 0.163, rzFront: 0.114, rzBack: 0.099, spineGroove: 0.012, pecFullness: 0.012, sternumDip: 0.008, backFullness: 0.009 },
+    { y: 0.485, rx: 0.168, rzFront: 0.103, rzBack: 0.098, spineGroove: 0.011, pecFullness: 0.007, sternumDip: 0.006, backFullness: 0.009 },
+    { y: 0.530, rx: 0.166, rzFront: 0.084, rzBack: 0.090, spineGroove: 0.009, sternumDip: 0.005, backFullness: 0.005 },
+    { y: 0.562, rx: 0.140, rzFront: 0.066, rzBack: 0.078, spineGroove: 0.007 },
+    { y: 0.588, rx: 0.088, rzFront: 0.056, rzBack: 0.064, cz: 0.002, spineGroove: 0.005 },
+    { y: 0.612, rx: 0.058, rzFront: 0.053, rzBack: 0.056, cz: 0.004, spineGroove: 0.004 },
+    { y: 0.652, rx: 0.053, rzFront: 0.051, rzBack: 0.053, cz: 0.006 },
+    { y: 0.692, rx: 0.050, rzFront: 0.051, rzBack: 0.053, cz: 0.008 },
   ];
-  const torsoMesh = new THREE.Mesh(createLoftedBodyGeometry(torsoRings, 44), xrayMat);
+  const torsoMesh = new THREE.Mesh(createLoftedBodyGeometry(torsoRings, 52), xrayMat);
   torsoMesh.name = 'silhouette-torso';
   group.add(torsoMesh);
 
-  // 2. 頭部・顔面・耳（y=0.685 〜 0.90）
+  // 2. 頭部・顔面輪郭・鼻梁・両耳（y=0.684 〜 0.900）
   const headRings = [
-    { y: 0.685, rx: 0.048, rzFront: 0.068, rzBack: 0.052, cz: 0.012 },
-    { y: 0.725, rx: 0.062, rzFront: 0.084, rzBack: 0.064, cz: 0.008 },
-    { y: 0.775, rx: 0.072, rzFront: 0.092, rzBack: 0.074, cz: 0.004 },
-    { y: 0.825, rx: 0.074, rzFront: 0.088, rzBack: 0.078, cz: 0.000 },
-    { y: 0.870, rx: 0.060, rzFront: 0.072, rzBack: 0.068, cz: -0.002 },
-    { y: 0.900, rx: 0.014, rzFront: 0.016, rzBack: 0.016, cz: 0.000 },
+    { y: 0.684, rx: 0.044, rzFront: 0.066, rzBack: 0.050, cz: 0.012 },
+    { y: 0.706, rx: 0.053, rzFront: 0.079, rzBack: 0.058, cz: 0.010 }, // オトガイ・下顎
+    { y: 0.732, rx: 0.062, rzFront: 0.087, rzBack: 0.065, cz: 0.007 }, // 口唇・頬下部
+    { y: 0.762, rx: 0.069, rzFront: 0.090, rzBack: 0.072, cz: 0.004 }, // 頬骨・眼窩下
+    { y: 0.790, rx: 0.072, rzFront: 0.091, rzBack: 0.076, cz: 0.002 }, // 眉弓・眼窩上
+    { y: 0.822, rx: 0.074, rzFront: 0.088, rzBack: 0.079, cz: 0.000 }, // 前頭・側頭
+    { y: 0.856, rx: 0.067, rzFront: 0.079, rzBack: 0.074, cz: -0.002 },
+    { y: 0.884, rx: 0.048, rzFront: 0.057, rzBack: 0.055, cz: -0.002 },
+    { y: 0.900, rx: 0.012, rzFront: 0.014, rzBack: 0.014, cz: 0.000 },
   ];
-  const headMesh = new THREE.Mesh(createLoftedBodyGeometry(headRings, 36), xrayMat);
+  const headMesh = new THREE.Mesh(createLoftedBodyGeometry(headRings, 44), xrayMat);
   headMesh.name = 'silhouette-head';
   group.add(headMesh);
 
-  // 鼻梁・両耳の控えめな立体輪郭
-  const noseMesh = new THREE.Mesh(new THREE.ConeGeometry(0.012, 0.036, 10), xrayMat);
-  noseMesh.position.set(0, 0.76, 0.092);
-  noseMesh.rotation.x = Math.PI * 0.42;
+  // 鼻梁（滑らかな立体テーパー造形）
+  const noseGeo = createTaperedTubeGeometry(
+    [
+      [0, 0.784, 0.086],
+      [0, 0.766, 0.096],
+      [0, 0.748, 0.102],
+      [0, 0.740, 0.094],
+    ],
+    (t) => sampleStops([[0.007, 0.006], [0.0085, 0.008], [0.0105, 0.0085], [0.006, 0.005]], t),
+    12,
+    12,
+    true
+  );
+  const noseMesh = new THREE.Mesh(noseGeo, xrayMat);
+  noseMesh.name = 'silhouette-nose';
   group.add(noseMesh);
 
   for (const side of [1, -1]) {
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 10), xrayMat);
-    ear.scale.set(0.42, 1.35, 0.85);
-    ear.position.set(side * 0.075, 0.772, -0.005);
+    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.017, 14, 12), xrayMat);
+    ear.scale.set(0.38, 1.42, 0.82);
+    ear.position.set(side * 0.074, 0.770, -0.006);
+    ear.rotation.z = side * -0.10;
     group.add(ear);
   }
 
-  // 3. 左右上肢（肩・上腕・肘・前腕・手掌・5指 — 解剖学的正位: 手掌は+Z向き）
+  // 3. 左右上肢（三角筋・上腕・肘・前腕・手掌・母指球・5指 — 解剖学的正位: 手掌は+Z向き）
   for (const side of [1, -1]) {
+    // 肩峰〜三角筋の自然な接続ボリューム
+    const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.050, 18, 14), xrayMat);
+    deltoid.scale.set(0.96, 1.12, 0.88);
+    deltoid.position.set(side * 0.178, 0.502, 0.004);
+    deltoid.rotation.z = side * -0.25;
+    group.add(deltoid);
+
     const armPoints = [
-      [side * 0.162, 0.515, 0.005], // 肩峰・三角筋上部
-      [side * 0.212, 0.440, 0.012], // 上腕近位
-      [side * 0.252, 0.340, 0.016], // 上腕遠位
-      [side * 0.285, 0.220, 0.018], // 肘
-      [side * 0.305, 0.105, 0.020], // 前腕中央
+      [side * 0.168, 0.514, 0.005], // 肩峰・三角筋上部
+      [side * 0.206, 0.455, 0.010], // 三角筋遠位
+      [side * 0.238, 0.375, 0.015], // 上腕二頭筋・三頭筋腹
+      [side * 0.266, 0.285, 0.017], // 上腕遠位
+      [side * 0.285, 0.220, 0.018], // 肘関節
+      [side * 0.298, 0.155, 0.019], // 前腕近位膨隆（腕橈骨筋）
+      [side * 0.308, 0.075, 0.021], // 前腕遠位
       [side * 0.315, -0.015, 0.022], // 手関節
     ];
     const armRadii = [
-      [0.044, 0.042],
-      [0.038, 0.038],
-      [0.035, 0.035],
-      [0.031, 0.030],
-      [0.030, 0.026],
-      [0.026, 0.018],
+      [0.045, 0.043],
+      [0.041, 0.040],
+      [0.039, 0.038],
+      [0.034, 0.033],
+      [0.031, 0.029],
+      [0.034, 0.029],
+      [0.027, 0.022],
+      [0.025, 0.016],
     ];
     const armMesh = new THREE.Mesh(
-      createTaperedTubeGeometry(armPoints, (t) => sampleStops(armRadii, t), 30, 18, true),
+      createTaperedTubeGeometry(armPoints, (t) => sampleStops(armRadii, t), 36, 22, true),
       xrayMat
     );
     armMesh.name = `silhouette-arm-${side > 0 ? 'L' : 'R'}`;
@@ -355,25 +423,26 @@ function buildHumanSilhouette(xrayMat) {
         [side * 0.315, -0.055, 0.024],
         [side * 0.312, -0.095, 0.026],
       ],
-      (t) => sampleStops([[0.027, 0.015], [0.038, 0.013], [0.042, 0.012]], t),
-      10,
-      16,
+      (t) => sampleStops([[0.026, 0.015], [0.039, 0.013], [0.042, 0.011]], t),
+      12,
+      18,
       true
     );
     group.add(new THREE.Mesh(palmGeo, xrayMat));
 
+    // 母指球（肺経の走行ランドマーク）
+    const thenar = new THREE.Mesh(new THREE.SphereGeometry(0.015, 12, 10), xrayMat);
+    thenar.scale.set(0.85, 1.35, 0.72);
+    thenar.position.set(side * 0.336, -0.054, 0.030);
+    group.add(thenar);
+
     // 5本の指（肺経=母指、大腸経=示指、心包経=中指、三焦経=薬指、心・小腸経=小指）
     const digits = [
-      // 母指（外側に開く）
-      { pts: [[side * 0.348, -0.042, 0.026], [side * 0.372, -0.072, 0.034], [side * 0.390, -0.102, 0.040]], r: [0.011, 0.008] },
-      // 示指
-      { pts: [[side * 0.348, -0.092, 0.026], [side * 0.352, -0.132, 0.028], [side * 0.355, -0.172, 0.030]], r: [0.0095, 0.007] },
-      // 中指
-      { pts: [[side * 0.322, -0.096, 0.026], [side * 0.324, -0.145, 0.028], [side * 0.325, -0.192, 0.030]], r: [0.0098, 0.007] },
-      // 薬指
-      { pts: [[side * 0.296, -0.094, 0.025], [side * 0.296, -0.136, 0.027], [side * 0.295, -0.176, 0.028]], r: [0.0092, 0.0068] },
-      // 小指
-      { pts: [[side * 0.274, -0.088, 0.024], [side * 0.272, -0.124, 0.026], [side * 0.270, -0.156, 0.028]], r: [0.0085, 0.0062] },
+      { pts: [[side * 0.348, -0.042, 0.026], [side * 0.372, -0.072, 0.034], [side * 0.390, -0.102, 0.040]], r: [0.011, 0.0075] },
+      { pts: [[side * 0.348, -0.092, 0.026], [side * 0.352, -0.132, 0.028], [side * 0.355, -0.172, 0.030]], r: [0.0094, 0.0066] },
+      { pts: [[side * 0.322, -0.096, 0.026], [side * 0.324, -0.145, 0.028], [side * 0.325, -0.192, 0.030]], r: [0.0098, 0.0068] },
+      { pts: [[side * 0.296, -0.094, 0.025], [side * 0.296, -0.136, 0.027], [side * 0.295, -0.176, 0.028]], r: [0.0090, 0.0064] },
+      { pts: [[side * 0.274, -0.088, 0.024], [side * 0.272, -0.124, 0.026], [side * 0.270, -0.156, 0.028]], r: [0.0082, 0.0058] },
     ];
     for (const d of digits) {
       const digitGeo = createTaperedTubeGeometry(
@@ -387,65 +456,145 @@ function buildHumanSilhouette(xrayMat) {
     }
   }
 
-  // 4. 左右下肢（股関節・大腿・膝・下腿・足首・足部）
+  // 4. 左右下肢（股関節・大腿四頭筋・膝蓋・腓腹筋・内/外果・足部アーチ）
   for (const side of [1, -1]) {
     const legPoints = [
-      [side * 0.112, -0.035, 0.005], // 股関節
-      [side * 0.116, -0.220, 0.012], // 大腿
-      [side * 0.114, -0.440, 0.012], // 膝
-      [side * 0.112, -0.610, 0.000], // 下腿（腓腹筋膨隆）
-      [side * 0.105, -0.800, 0.005], // 足関節
+      [side * 0.110, -0.035, 0.004], // 股関節
+      [side * 0.116, -0.150, 0.012], // 大腿近位（四頭筋・ハムストリング）
+      [side * 0.116, -0.290, 0.014], // 大腿遠位
+      [side * 0.114, -0.440, 0.012], // 膝関節
+      [side * 0.112, -0.560, -0.002], // 下腿近位（腓腹筋膨隆）
+      [side * 0.109, -0.680, -0.002], // アキレス腱移行部
+      [side * 0.105, -0.800, 0.005], // 足関節（内果・外果）
       [side * 0.104, -0.855, 0.010], // 足背付け根
     ];
     const legRadii = [
-      [0.068, 0.068],
-      [0.062, 0.062],
-      [0.048, 0.046],
-      [0.046, 0.050],
-      [0.032, 0.034],
-      [0.034, 0.040],
+      [0.070, 0.072],
+      [0.066, 0.068],
+      [0.056, 0.056],
+      [0.047, 0.048],
+      [0.048, 0.054],
+      [0.037, 0.041],
+      [0.031, 0.033],
+      [0.033, 0.038],
     ];
     const legMesh = new THREE.Mesh(
-      createTaperedTubeGeometry(legPoints, (t) => sampleStops(legRadii, t), 34, 20, true),
+      createTaperedTubeGeometry(legPoints, (t) => sampleStops(legRadii, t), 40, 22, true),
       xrayMat
     );
     legMesh.name = `silhouette-leg-${side > 0 ? 'L' : 'R'}`;
     group.add(legMesh);
 
-    // 足部（踵 z=-0.05 〜 足先 z=+0.155、足底 y=-0.88）
+    // 膝蓋骨のさりげない前面立体感
+    const patella = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 10), xrayMat);
+    patella.scale.set(0.95, 1.05, 0.55);
+    patella.position.set(side * 0.114, -0.435, 0.054);
+    group.add(patella);
+
+    // 足部（踵 z=-0.048 〜 足先 z=+0.150、足底 y=-0.88）
     const footGeo = createTaperedTubeGeometry(
       [
-        [side * 0.102, -0.850, -0.045], // 踵
-        [side * 0.104, -0.852, 0.025],  // 土踏まず
+        [side * 0.102, -0.852, -0.046], // 踵
+        [side * 0.104, -0.850, 0.025],  // 土踏まずアーチ
         [side * 0.104, -0.856, 0.095],  // 中足骨部
-        [side * 0.102, -0.864, 0.148],  // 足趾先端
+        [side * 0.100, -0.865, 0.148],  // 足趾先端
       ],
-      (t) => sampleStops([[0.026, 0.032], [0.024, 0.038], [0.019, 0.048], [0.014, 0.048]], t),
-      14,
-      14,
+      (t) => sampleStops([[0.025, 0.031], [0.024, 0.037], [0.019, 0.047], [0.013, 0.046]], t),
+      16,
+      16,
       true
     );
     group.add(new THREE.Mesh(footGeo, xrayMat));
   }
 
-  // 5. 微妙な解剖学ガイド（正中脊椎ライン＆肋骨ケージライン）
-  const spineCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.69, -0.015),
-    new THREE.Vector3(0, 0.54, -0.045),
-    new THREE.Vector3(0, 0.36, -0.058),
-    new THREE.Vector3(0, 0.16, -0.042),
-    new THREE.Vector3(0, -0.03, -0.055),
-  ]);
-  const spineGeo = new THREE.TubeGeometry(spineCurve, 28, 0.0045, 8, false);
+  // 5. 解剖学骨格リファレンス（レントゲン調の脊椎・胸郭・鎖骨・骨盤ガイド）
+  //    流注・臓腑を邪魔しない極薄ラインで解剖学図譜のリアリティと位置指標を両立
   const spineMat = new THREE.MeshBasicMaterial({
-    color: 0x38bdf8,
+    color: 0x7dd3fc,
     transparent: true,
     opacity: 0.16,
     depthWrite: false,
   });
-  const spineMesh = new THREE.Mesh(spineGeo, spineMat);
+
+  // 5a. 脊柱主軸＋椎体リング（大椎〜仙骨の指標）
+  const spineCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.695, -0.014),
+    new THREE.Vector3(0, 0.595, -0.042), // C7（大椎付近）
+    new THREE.Vector3(0, 0.440, -0.062), // 胸椎後弯
+    new THREE.Vector3(0, 0.230, -0.046), // 腰椎前弯
+    new THREE.Vector3(0, 0.040, -0.048),
+    new THREE.Vector3(0, -0.055, -0.056), // 仙骨
+  ]);
+  const spineMesh = new THREE.Mesh(new THREE.TubeGeometry(spineCurve, 34, 0.0042, 8, false), spineMat);
   spineMesh.name = 'silhouette-spine-axis';
   group.add(spineMesh);
+
+  const vertebraCount = 20;
+  for (let i = 1; i < vertebraCount; i++) {
+    const t = i / vertebraCount;
+    const p = spineCurve.getPointAt(t);
+    const r = THREE.MathUtils.lerp(0.009, 0.014, t);
+    const disc = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0014, 6, 14), spineMat);
+    disc.position.copy(p);
+    disc.rotation.x = Math.PI / 2;
+    group.add(disc);
+  }
+
+  // 5b. 胸骨（胸骨柄〜胸骨体〜剣状突起）
+  const sternumCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0.542, 0.062),
+    new THREE.Vector3(0, 0.465, 0.094),
+    new THREE.Vector3(0, 0.370, 0.098),
+    new THREE.Vector3(0, 0.335, 0.092),
+  ]);
+  group.add(new THREE.Mesh(new THREE.TubeGeometry(sternumCurve, 16, 0.0055, 8, false), spineMat));
+
+  // 5c. 左右鎖骨（大鎖骨上窩のランドマーク）
+  for (const side of [1, -1]) {
+    const clavicleCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.012, 0.545, 0.062),
+      new THREE.Vector3(side * 0.068, 0.554, 0.064),
+      new THREE.Vector3(side * 0.125, 0.548, 0.036),
+      new THREE.Vector3(side * 0.165, 0.532, 0.006),
+    ]);
+    group.add(new THREE.Mesh(new THREE.TubeGeometry(clavicleCurve, 18, 0.0032, 8, false), spineMat));
+  }
+
+  // 5d. 胸郭・肋骨ケージ（7対の細いレントゲン肋骨アーチ）
+  const ribLevels = [
+    { yBack: 0.530, yFront: 0.512, rx: 0.126, zFront: 0.072, zBack: -0.056, openFront: false },
+    { yBack: 0.495, yFront: 0.474, rx: 0.138, zFront: 0.088, zBack: -0.066, openFront: false },
+    { yBack: 0.458, yFront: 0.436, rx: 0.145, zFront: 0.095, zBack: -0.070, openFront: false },
+    { yBack: 0.420, yFront: 0.398, rx: 0.147, zFront: 0.097, zBack: -0.070, openFront: false },
+    { yBack: 0.382, yFront: 0.362, rx: 0.144, zFront: 0.095, zBack: -0.067, openFront: false },
+    { yBack: 0.344, yFront: 0.326, rx: 0.139, zFront: 0.088, zBack: -0.063, openFront: true, frontGapX: 0.038 },
+    { yBack: 0.306, yFront: 0.292, rx: 0.132, zFront: 0.076, zBack: -0.058, openFront: true, frontGapX: 0.072 },
+  ];
+  for (const side of [1, -1]) {
+    for (const rib of ribLevels) {
+      const endX = rib.openFront ? side * rib.frontGapX : side * 0.008;
+      const ribCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.014, rib.yBack, rib.zBack),
+        new THREE.Vector3(side * rib.rx * 0.72, rib.yBack - 0.006, rib.zBack * 0.78),
+        new THREE.Vector3(side * rib.rx, (rib.yBack + rib.yFront) * 0.5, 0.008),
+        new THREE.Vector3(side * rib.rx * 0.70, rib.yFront + 0.002, rib.zFront * 0.85),
+        new THREE.Vector3(endX, rib.yFront, rib.zFront),
+      ]);
+      group.add(new THREE.Mesh(new THREE.TubeGeometry(ribCurve, 22, 0.0020, 6, false), spineMat));
+    }
+  }
+
+  // 5e. 骨盤輪郭（腸骨稜〜恥骨結合：下焦・鼠径部・膀胱の指標）
+  for (const side of [1, -1]) {
+    const pelvisCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.032, 0.035, -0.056),
+      new THREE.Vector3(side * 0.118, 0.072, -0.025),
+      new THREE.Vector3(side * 0.128, 0.048, 0.034),
+      new THREE.Vector3(side * 0.095, -0.025, 0.062),
+      new THREE.Vector3(side * 0.015, -0.052, 0.070),
+    ]);
+    group.add(new THREE.Mesh(new THREE.TubeGeometry(pelvisCurve, 20, 0.0026, 6, false), spineMat));
+  }
 
   return { group, spineMat };
 }
@@ -490,10 +639,12 @@ function buildOrgansAndZones() {
       group,
       meshes,
       materials,
-      baseEmissive: opts.baseEmissive ?? 0.14,
+      baseEmissive: opts.baseEmissive ?? 0.11,
       baseOpacity: opts.baseOpacity ?? 0.72,
-      luoEmissive: opts.luoEmissive ?? 0.65,
-      belongEmissive: opts.belongEmissive ?? 2.05,
+      maxOpacity: opts.maxOpacity ?? 0.94,
+      passEmissive: opts.passEmissive ?? 0.24,
+      luoEmissive: opts.luoEmissive ?? 0.46,
+      belongEmissive: opts.belongEmissive ?? 1.32,
       targetMode: 'none',
       targetIntensity: 1.0,
       currentGlow: 0,
@@ -501,40 +652,80 @@ function buildOrgansAndZones() {
   }
 
   // --------------------------------------------------------------------------
-  // 1. 肺 (lungs)
+  // 1. 肺 (lungs) — 発光過多を抑えつつ肺葉・心切痕・斜裂を表現
   // --------------------------------------------------------------------------
   {
-    const anchor = ORGAN_ANCHORS.lungs;
     const g = new THREE.Group();
     g.name = 'organ-lungs';
-    const mat = makeOrganMaterial(anchor.color, { opacity: 0.56, emissiveIntensity: 0.14, depthWrite: false });
+    const mat = makeOrganMaterial(0x4c97c2, {
+      opacity: 0.36,
+      emissiveIntensity: 0.05,
+      roughness: 0.52,
+      metalness: 0.04,
+      depthWrite: false,
+    });
+    mat.emissive.setHex(0x2b7cb0);
+
+    const fissureMat = makeOrganMaterial(0x1e4e6e, {
+      opacity: 0.42,
+      emissiveIntensity: 0.04,
+      roughness: 0.6,
+      depthWrite: false,
+    });
 
     const meshes = [];
     for (const side of [1, -1]) {
       const lobePts = [
-        [side * 0.042, 0.525, 0.005],
-        [side * 0.068, 0.485, 0.012],
-        [side * 0.082, 0.435, 0.014],
-        [side * 0.086, 0.378, 0.010],
+        [side * 0.040, 0.526, 0.004], // 肺尖
+        [side * 0.066, 0.490, 0.012],
+        [side * 0.082, 0.442, 0.015],
+        [side * 0.088, 0.395, 0.012],
+        [side * 0.084, 0.366, 0.006], // 肺底（横隔面）
       ];
       // 左肺(+X)は心切痕のためやや細め
-      const widthScale = side > 0 ? 0.90 : 1.0;
+      const widthScale = side > 0 ? 0.87 : 1.0;
       const lobeGeo = createTaperedTubeGeometry(
         lobePts,
         (t) => {
-          const r = sampleStops([[0.022, 0.024], [0.042, 0.046], [0.048, 0.056], [0.045, 0.052]], t);
+          const r = sampleStops(
+            [
+              [0.019, 0.020],
+              [0.039, 0.044],
+              [0.046, 0.054],
+              [0.047, 0.053],
+              [0.038, 0.044],
+            ],
+            t
+          );
           return [r[0] * widthScale, r[1]];
         },
+        24,
         20,
-        18,
         true
       );
       const mesh = new THREE.Mesh(lobeGeo, mat);
       g.add(mesh);
       meshes.push(mesh);
+
+      // 肺葉斜裂（oblique fissure）の控えめな解剖学的アクセント
+      const fissureCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.055, 0.488, -0.026),
+        new THREE.Vector3(side * (0.084 + (side < 0 ? 0.040 : 0.034)), 0.442, 0.012),
+        new THREE.Vector3(side * 0.068, 0.382, 0.052),
+      ]);
+      const fissureMesh = new THREE.Mesh(new THREE.TubeGeometry(fissureCurve, 14, 0.0018, 6, false), fissureMat);
+      g.add(fissureMesh);
+      meshes.push(fissureMesh);
     }
     organsGroup.add(g);
-    registerOrgan('lungs', g, meshes, { baseEmissive: 0.14, baseOpacity: 0.56 });
+    registerOrgan('lungs', g, meshes, {
+      baseEmissive: 0.05,
+      baseOpacity: 0.36,
+      maxOpacity: 0.54,
+      passEmissive: 0.14,
+      luoEmissive: 0.24,
+      belongEmissive: 0.56,
+    });
   }
 
   // --------------------------------------------------------------------------
@@ -1246,9 +1437,9 @@ export class AnatomyScene {
 
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
-      options.bloomStrength ?? 0.62,
-      options.bloomRadius ?? 0.42,
-      options.bloomThreshold ?? 0.72
+      options.bloomStrength ?? 0.48,
+      options.bloomRadius ?? 0.38,
+      options.bloomThreshold ?? 0.84
     );
     this.composer.addPass(this.bloomPass);
 
@@ -1499,9 +1690,9 @@ export class AnatomyScene {
       Math.min(1, dt * 6.5)
     );
     const f = this.silhouetteAlphaFactor;
-    this.xrayMaterial.uniforms.uOpacity.value = THREE.MathUtils.lerp(0.022, 0.10, f);
-    this.xrayMaterial.uniforms.uRimStrength.value = THREE.MathUtils.lerp(0.24, 0.56, f);
-    this.spineMaterial.opacity = THREE.MathUtils.lerp(0.22, 0.14, f);
+    this.xrayMaterial.uniforms.uOpacity.value = THREE.MathUtils.lerp(0.018, 0.125, f);
+    this.xrayMaterial.uniforms.uRimStrength.value = THREE.MathUtils.lerp(0.22, 0.50, f);
+    this.spineMaterial.opacity = THREE.MathUtils.lerp(0.20, 0.13, f);
 
     // 2. 臓腑・三焦の発光アニメーション更新
     const pulse = 0.90 + 0.10 * Math.sin(elapsed * 4.2);
@@ -1511,10 +1702,13 @@ export class AnatomyScene {
 
       if (entry.targetMode === 'belong') {
         targetEmissive = entry.belongEmissive * entry.targetIntensity * pulse;
-        targetOpacity = Math.min(0.96, entry.baseOpacity + 0.24);
+        targetOpacity = Math.min(entry.maxOpacity, entry.baseOpacity + 0.18);
       } else if (entry.targetMode === 'luo') {
         targetEmissive = entry.luoEmissive * entry.targetIntensity * (0.94 + 0.06 * Math.sin(elapsed * 3.0));
-        targetOpacity = Math.min(0.90, entry.baseOpacity + 0.14);
+        targetOpacity = Math.min(entry.maxOpacity, entry.baseOpacity + 0.10);
+      } else if (entry.targetMode === 'pass') {
+        targetEmissive = entry.passEmissive * entry.targetIntensity * (0.95 + 0.05 * Math.sin(elapsed * 2.5));
+        targetOpacity = Math.min(entry.maxOpacity, entry.baseOpacity + 0.06);
       }
 
       for (const mat of entry.materials) {
