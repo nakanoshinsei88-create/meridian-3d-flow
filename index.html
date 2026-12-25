@@ -456,6 +456,7 @@
       display: flex;
       flex-direction: column;
       gap: 6px;
+      flex-shrink: 0;
     }
 
     .detail-title-row {
@@ -744,6 +745,8 @@
     }
 
     .hud-step {
+      flex: 1 1 auto;
+      min-width: 0;
       font-size: 12px;
       color: var(--text-secondary);
       overflow: hidden;
@@ -873,6 +876,18 @@
       }
     }
 
+    @media (max-height: 620px) {
+      .right-panel {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+
+      .right-panel .detail-body {
+        flex: 0 0 auto;
+        overflow-y: visible;
+      }
+    }
+
     /* モバイル・タブレット向け (<= 820px) */
     @media (max-width: 820px) {
       .mobile-toggles {
@@ -901,8 +916,15 @@
 
       .side-panel {
         top: calc(var(--header-h) + 8px);
-        bottom: 98px;
+        bottom: calc(112px + env(safe-area-inset-bottom, 0px));
         width: min(320px, calc(100vw - 24px));
+        visibility: hidden;
+        transition: transform 0.24s ease, opacity 0.24s ease, visibility 0s linear 0.24s;
+      }
+
+      .side-panel.is-open {
+        visibility: visible;
+        transition: transform 0.24s ease, opacity 0.24s ease, visibility 0s;
       }
 
       .left-panel {
@@ -938,7 +960,7 @@
       }
 
       .playback-dock {
-        bottom: 10px;
+        bottom: calc(10px + env(safe-area-inset-bottom, 0px));
         padding: 8px 10px;
         flex-wrap: wrap;
         gap: 8px;
@@ -1217,6 +1239,7 @@
     let anatomyScene = null;
     let flowEngine = null;
     let isScrubbing = false;
+    let lastDetailStepKey = null;
 
     function formatOrganName(organKey) {
       if (!organKey) return '—';
@@ -1392,10 +1415,12 @@
       // ステップ一覧
       dom.segmentCounter.textContent = `${state.segmentIndex + 1} / ${meridian.segments.length}`;
       dom.segmentList.innerHTML = '';
+      let activeStepBtn = null;
       meridian.segments.forEach((item, idx) => {
+        const isActive = idx === state.segmentIndex;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `segment-btn${idx === state.segmentIndex ? ' active' : ''}`;
+        btn.className = `segment-btn${isActive ? ' active' : ''}`;
         const tags = [
           item.pathType === 'internal' ? '体内' : '体表',
           item.relation === 'belong' ? '属' : item.relation === 'luo' ? '絡' : null,
@@ -1409,7 +1434,16 @@
           selectMeridian(meridian.id, idx);
         });
         dom.segmentList.appendChild(btn);
+        if (isActive) activeStepBtn = btn;
       });
+
+      const stepKey = `${meridian.id}:${state.segmentIndex}`;
+      if (stepKey !== lastDetailStepKey) {
+        lastDetailStepKey = stepKey;
+        if (activeStepBtn && getComputedStyle(dom.rightPanel).visibility !== 'hidden') {
+          activeStepBtn.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      }
 
       // FlowEngine 未初期化時のみステップ比からスライダーを更新
       if (!flowEngine && !isScrubbing) {
@@ -1500,6 +1534,11 @@
       panel.classList.add('is-open');
       dom.drawerBackdrop.classList.add('is-open');
       toggleBtn.setAttribute('aria-expanded', 'true');
+      if (panel === dom.rightPanel) {
+        dom.segmentList.querySelector('.segment-btn.active')?.scrollIntoView({ block: 'nearest' });
+      } else if (panel === dom.leftPanel) {
+        dom.meridianList.querySelector('.meridian-item.active')?.scrollIntoView({ block: 'nearest' });
+      }
     }
 
     // 3D エンジン初期化 & イベント統合

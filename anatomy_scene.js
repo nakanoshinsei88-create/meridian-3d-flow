@@ -511,14 +511,22 @@ function buildOrgansAndZones() {
 
     const meshes = [];
     for (const side of [1, -1]) {
-      const lobePts = [
-        [side * 0.042, 0.525, 0.005],
-        [side * 0.068, 0.485, 0.012],
-        [side * 0.082, 0.435, 0.014],
-        [side * 0.086, 0.378, 0.010],
-      ];
+      // 左肺(+X)は心臓・心包との干渉を避けるため中〜下部を外側寄りに配置（心切痕）
+      const lobePts = side > 0
+        ? [
+            [0.044, 0.525, 0.005],
+            [0.076, 0.485, 0.008],
+            [0.094, 0.435, 0.006],
+            [0.096, 0.378, 0.004],
+          ]
+        : [
+            [-0.042, 0.525, 0.005],
+            [-0.068, 0.485, 0.012],
+            [-0.082, 0.435, 0.014],
+            [-0.086, 0.378, 0.010],
+          ];
       // 左肺(+X)は心切痕のためやや細め
-      const widthScale = side > 0 ? 0.90 : 1.0;
+      const widthScale = side > 0 ? 0.82 : 1.0;
       const lobeGeo = createTaperedTubeGeometry(
         lobePts,
         (t) => {
@@ -648,9 +656,9 @@ function buildOrgansAndZones() {
       const x = pos.getX(i);
       const y = pos.getY(i);
       const z = pos.getZ(i);
-      // 右側（x<0, 肝臓上）をわずかに高く、中央腱を少し窪ませる
-      const domeBoost = (x < 0 ? 0.012 : 0.005) * Math.sin(Math.abs(x) * Math.PI);
-      pos.setXYZ(i, x * 0.136, (y - 0.82) * 0.18 + domeBoost, z * 0.092);
+      // 右側（x<0, 肝臓上）をわずかに高く、肋骨弓（y≈0.29）で止まる自然なドーム高へ調整
+      const domeBoost = (x < 0 ? 0.010 : 0.004) * Math.sin(Math.abs(x) * Math.PI);
+      pos.setXYZ(i, x * 0.130, (y - 0.78) * 0.082 + domeBoost, z * 0.084);
     }
     diaGeo.computeVertexNormals();
     const diaMesh = new THREE.Mesh(diaGeo, mat);
@@ -1087,17 +1095,47 @@ function buildOrgansAndZones() {
   // 17. 三焦エリア枠：上焦（胸腔）・中焦（横隔膜〜臍）・下焦（臍〜骨盤腔）
   // --------------------------------------------------------------------------
   const sanjiaoDefs = [
-    { key: 'sanjiao_upper', label: '上焦' },
-    { key: 'sanjiao_middle', label: '中焦' },
-    { key: 'sanjiao_lower', label: '下焦' },
+    {
+      key: 'sanjiao_upper',
+      label: '上焦',
+      // 胸腔シルエット（鎖骨下〜横隔膜上）の内側に収まる3段ロフト
+      rings: [
+        { y: -0.085, rx: 0.134, rzFront: 0.086, rzBack: 0.084, cz: -0.01 },
+        { y: 0.000, rx: 0.140, rzFront: 0.092, rzBack: 0.088, cz: -0.01 },
+        { y: 0.085, rx: 0.132, rzFront: 0.066, rzBack: 0.078, cz: -0.01 },
+      ],
+    },
+    {
+      key: 'sanjiao_middle',
+      label: '中焦',
+      // 横隔膜〜臍の腹腔シルエットに合わせた3段ロフト
+      rings: [
+        { y: -0.077, rx: 0.120, rzFront: 0.092, rzBack: 0.070, cz: -0.02 },
+        { y: 0.000, rx: 0.124, rzFront: 0.094, rzBack: 0.072, cz: -0.02 },
+        { y: 0.077, rx: 0.128, rzFront: 0.096, rzBack: 0.074, cz: -0.02 },
+      ],
+    },
+    {
+      key: 'sanjiao_lower',
+      label: '下焦',
+      // 臍〜骨盤腔シルエットの内側に収まる3段ロフト
+      rings: [
+        { y: -0.086, rx: 0.112, rzFront: 0.066, rzBack: 0.074, cz: -0.02 },
+        { y: 0.000, rx: 0.130, rzFront: 0.082, rzBack: 0.076, cz: -0.02 },
+        { y: 0.086, rx: 0.124, rzFront: 0.088, rzBack: 0.072, cz: -0.02 },
+      ],
+    },
   ];
+
+  const evalZoneRingPoint = (ring, th) => {
+    const cosT = Math.cos(th);
+    const sinT = Math.sin(th);
+    const rz = sinT >= 0 ? ring.rzFront : ring.rzBack;
+    return new THREE.Vector3(ring.rx * cosT, ring.y, (ring.cz || 0) + rz * sinT);
+  };
 
   for (const def of sanjiaoDefs) {
     const anchor = ORGAN_ANCHORS[def.key];
-    const [bx, by, bz] = anchor.bounds;
-    const rx = bx * 0.5;
-    const ry = by * 0.5;
-    const rz = bz * 0.5;
 
     const g = new THREE.Group();
     g.name = `zone-${def.key}`;
@@ -1116,20 +1154,19 @@ function buildOrgansAndZones() {
       depthWrite: false,
     });
 
-    // 半透明の立体楕円筒シェル（上下オープン）
-    const cylGeo = new THREE.CylinderGeometry(1, 1, by * 0.86, 36, 1, true);
-    cylGeo.scale(rx, 1, rz);
-    const cylMesh = new THREE.Mesh(cylGeo, shellMat);
-    g.add(cylMesh);
+    // 体幹腔の輪郭に沿った半透明ロフトシェル（上下オープン・meshes[0]をシェルとして保持）
+    const shellGeo = createLoftedBodyGeometry(def.rings, 36);
+    const shellMesh = new THREE.Mesh(shellGeo, shellMat);
+    g.add(shellMesh);
 
     // 上端・下端の境界リング
-    const meshes = [cylMesh];
-    for (const yOff of [ry * 0.86, -ry * 0.86]) {
+    const meshes = [shellMesh];
+    for (const ring of [def.rings[0], def.rings[def.rings.length - 1]]) {
       const pts = [];
       const segs = 40;
       for (let i = 0; i < segs; i++) {
         const th = (i / segs) * Math.PI * 2;
-        pts.push(new THREE.Vector3(Math.cos(th) * rx, yOff, Math.sin(th) * rz));
+        pts.push(evalZoneRingPoint(ring, th));
       }
       const loopCurve = new THREE.CatmullRomCurve3(pts, true);
       const ringMesh = new THREE.Mesh(new THREE.TubeGeometry(loopCurve, 48, 0.0028, 6, true), ringMat);
@@ -1137,16 +1174,12 @@ function buildOrgansAndZones() {
       meshes.push(ringMesh);
     }
 
-    // 4本の縦フレームリブ（側方・前後斜め）
+    // 4本の縦フレームリブ（各リング断面を滑らかに結ぶ）
     for (const angleDeg of [35, 145, 215, 325]) {
       const th = THREE.MathUtils.degToRad(angleDeg);
-      const px = Math.cos(th) * rx;
-      const pz = Math.sin(th) * rz;
-      const ribCurve = new THREE.LineCurve3(
-        new THREE.Vector3(px, -ry * 0.86, pz),
-        new THREE.Vector3(px, ry * 0.86, pz)
-      );
-      const ribMesh = new THREE.Mesh(new THREE.TubeGeometry(ribCurve, 4, 0.0020, 6, false), ringMat);
+      const ribPts = def.rings.map((ring) => evalZoneRingPoint(ring, th));
+      const ribCurve = new THREE.CatmullRomCurve3(ribPts);
+      const ribMesh = new THREE.Mesh(new THREE.TubeGeometry(ribCurve, 10, 0.0020, 6, false), ringMat);
       g.add(ribMesh);
       meshes.push(ribMesh);
     }
