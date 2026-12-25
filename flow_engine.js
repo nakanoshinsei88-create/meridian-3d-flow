@@ -155,6 +155,9 @@ function disposeObjectTree(root) {
         m.dispose();
       }
     }
+    if (obj.isInstancedMesh && typeof obj.dispose === 'function') {
+      obj.dispose();
+    }
   });
 }
 
@@ -758,6 +761,17 @@ export class FlowEngine {
     }
   }
 
+  /**
+   * 手動カメラ操作／プリセット移動後に自動追従を一時停止する
+   * @param {number} [cooldownSeconds=2.5]
+   */
+  notifyManualCameraMove(cooldownSeconds = 2.5) {
+    const secs = Number(cooldownSeconds);
+    if (Number.isFinite(secs) && secs >= 0) {
+      this._manualOverrideCooldown = Math.max(this._manualOverrideCooldown, secs);
+    }
+  }
+
   play() {
     if (this.disposed) return;
     // 個別モードで末尾停止中なら先頭に戻して再生
@@ -1107,14 +1121,19 @@ export class FlowEngine {
 
     // 残像トレイル粒子をヘッドの後方に配置
     const trailSpan = isLuo ? 0.32 : 0.24;
+    const prevVis = this.segmentVisuals[this.segmentIndex - 1];
+    const canBridgePrev = Boolean(
+      prevVis &&
+      !vis.data.isBranch &&
+      prevVis.curve.getPointAt(1).distanceToSquared(curve.getPointAt(0)) <= 0.0025
+    );
     for (let i = 0; i < this.trailParticles.length; i++) {
       const tp = this.trailParticles[i];
       const frac = (i + 1) / (this.trailParticles.length + 1);
       const sampleT = localT - frac * trailSpan;
       if (sampleT < 0) {
-        // 直前セグメントの末尾に自然に繋げる
-        const prevVis = this.segmentVisuals[this.segmentIndex - 1];
-        if (prevVis && !vis.data.isBranch) {
+        // 直前セグメントと座標が連続している場合のみ末尾に自然に繋げる
+        if (canBridgePrev) {
           const prevT = Math.max(0, 1 + (sampleT * vis.length) / Math.max(prevVis.length, 0.01));
           tp.mesh.visible = true;
           tp.mesh.position.copy(prevVis.curve.getPointAt(prevT));
@@ -1132,20 +1151,23 @@ export class FlowEngine {
       tp.mat.opacity = (1 - frac) * (isLuo ? 0.52 : 0.85);
     }
 
-    // 「絡う」時は対象臓器の外周を周回する小粒子を表示
+    // 「絡う」時は対象臓器・三焦エリアの外周を周回する小粒子を表示
     const activeOrganKey = this._getActiveOrganAnchorKey(vis.data, localT);
     const activeAnchor = activeOrganKey ? ORGAN_ANCHORS[activeOrganKey] : null;
     if (isLuo && activeAnchor) {
       const center = new THREE.Vector3(...(activeAnchor.center || [0, 0.2, 0]));
-      const r = (activeAnchor.radius || 0.05) * 1.06;
+      const hasBounds = Array.isArray(activeAnchor.bounds) && activeAnchor.bounds.length === 3;
+      const rx = hasBounds ? activeAnchor.bounds[0] * 0.51 : (activeAnchor.radius || 0.05) * 1.06;
+      const ry = hasBounds ? activeAnchor.bounds[1] * 0.34 : (activeAnchor.radius || 0.05) * 0.58;
+      const rz = hasBounds ? activeAnchor.bounds[2] * 0.51 : (activeAnchor.radius || 0.05) * 1.06;
       for (const lp of this.luoOrbitParticles) {
         lp.mesh.visible = true;
         const ang = elapsed * 1.8 + lp.phase;
-        const elev = Math.sin(ang * 1.5 + lp.phase) * r * 0.55;
+        const elev = Math.sin(ang * 1.5 + lp.phase) * ry;
         lp.mesh.position.set(
-          center.x + Math.cos(ang) * r,
+          center.x + Math.cos(ang) * rx,
           center.y + elev,
-          center.z + Math.sin(ang) * r
+          center.z + Math.sin(ang) * rz
         );
         lp.mat.opacity = 0.45 + 0.25 * Math.sin(elapsed * 4 + lp.phase);
       }

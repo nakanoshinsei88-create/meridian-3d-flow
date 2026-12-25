@@ -296,6 +296,7 @@
     /* 12経脈リスト */
     .meridian-list-wrap {
       flex: 1 1 auto;
+      min-height: 140px;
       overflow-y: auto;
       padding: 8px;
       display: flex;
@@ -308,7 +309,7 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 8px 10px;
+      padding: 7px 10px;
       border-radius: 8px;
       text-align: left;
       background: transparent;
@@ -347,11 +348,16 @@
     .meridian-meta {
       min-width: 0;
       flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
     }
 
     .meridian-name {
+      display: block;
       font-size: 13px;
       font-weight: 600;
+      line-height: 1.35;
       color: var(--text-primary);
       white-space: nowrap;
       overflow: hidden;
@@ -359,11 +365,34 @@
     }
 
     .meridian-sub {
+      display: block;
       font-size: 11px;
+      line-height: 1.3;
       color: var(--text-muted);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+
+    .drawer-close-btn {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 500;
+      text-transform: none;
+      letter-spacing: 0;
+      flex-shrink: 0;
+    }
+
+    .drawer-close-btn:hover {
+      color: var(--text-primary);
+      border-color: var(--border-strong);
     }
 
     /* レイヤー・カメラ設定 */
@@ -807,10 +836,47 @@
       }
     }
 
+    /* 低画面高デバイス向け（11.6" Chromebook 1024x600・横向き端末など） */
+    @media (max-height: 760px) {
+      .left-panel {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+
+      .left-panel .panel-section {
+        padding: 9px 12px;
+        flex-shrink: 0;
+      }
+
+      .meridian-list-wrap {
+        flex: 0 0 auto;
+        min-height: 196px;
+        max-height: 44dvh;
+      }
+
+      .right-panel .detail-header {
+        padding: 10px 12px;
+        gap: 5px;
+      }
+
+      .detail-title {
+        font-size: 15.5px;
+      }
+
+      .detail-body {
+        padding: 10px 12px;
+        gap: 10px;
+      }
+    }
+
     /* モバイル・タブレット向け (<= 820px) */
     @media (max-width: 820px) {
       .mobile-toggles {
         display: flex;
+      }
+
+      .drawer-close-btn {
+        display: inline-flex;
       }
 
       .brand-title {
@@ -831,7 +897,7 @@
 
       .side-panel {
         top: calc(var(--header-h) + 8px);
-        bottom: 102px;
+        bottom: 98px;
         width: min(320px, calc(100vw - 24px));
       }
 
@@ -839,6 +905,14 @@
         transform: translateX(calc(-100% - 24px));
         opacity: 0;
         pointer-events: none;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+
+      .left-panel .meridian-list-wrap {
+        flex: 0 0 auto;
+        min-height: 192px;
+        max-height: 42dvh;
       }
 
       .left-panel.is-open {
@@ -941,11 +1015,14 @@
     <div id="drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
 
     <!-- 左パネル：経脈選択・レイヤー・カメラ -->
-    <aside id="left-panel" class="side-panel left-panel" aria-label="経脈一覧と表示設定">
+    <aside id="left-panel" class="side-panel left-panel scrollable" aria-label="経脈一覧と表示設定">
       <div class="panel-section">
-        <div class="panel-heading">
+        <div class="panel-heading" style="margin-bottom:0;">
           <span>十二経脈（流注順）</span>
-          <span id="meridian-count-label">1 / 12</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <span id="meridian-count-label">1 / 12</span>
+            <button id="close-left-drawer" class="drawer-close-btn" type="button" aria-label="経脈パネルを閉じる">×</button>
+          </span>
         </div>
       </div>
 
@@ -1008,7 +1085,10 @@
       <div class="panel-section detail-header">
         <div class="detail-title-row">
           <h2 id="detail-meridian-name" class="detail-title">手の太陰肺経</h2>
-          <span id="detail-element" class="detail-element">金・太陰</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <span id="detail-element" class="detail-element">金・太陰</span>
+            <button id="close-right-drawer" class="drawer-close-btn" type="button" aria-label="解説パネルを閉じる">×</button>
+          </span>
         </div>
 
         <div class="organ-relations">
@@ -1249,7 +1329,7 @@
           state.activePreset = preset.id;
           renderCameraPresets();
           if (flowEngine) {
-            flowEngine._manualOverrideCooldown = 2.5;
+            flowEngine.notifyManualCameraMove(2.5);
           }
           if (anatomyScene) {
             anatomyScene.focusCameraPreset(preset);
@@ -1592,6 +1672,13 @@
     });
 
     dom.drawerBackdrop.addEventListener('click', closeMobileDrawers);
+    document.getElementById('close-left-drawer')?.addEventListener('click', closeMobileDrawers);
+    document.getElementById('close-right-drawer')?.addEventListener('click', closeMobileDrawers);
+
+    const desktopMedia = window.matchMedia('(min-width: 821px)');
+    desktopMedia.addEventListener('change', (e) => {
+      if (e.matches) closeMobileDrawers();
+    });
 
     // キーボードショートカット（学習操作の快適化）
     window.addEventListener('keydown', (e) => {
