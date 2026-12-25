@@ -33,6 +33,22 @@ const TUBE_RADIUS_BELONG = 0.0074;
 
 const TRAIL_PARTICLE_COUNT = 14;
 const LUO_ORBIT_PARTICLE_COUNT = 10;
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
+const _beamDir = new THREE.Vector3();
+const _organCenterScratch = new THREE.Vector3();
+
+/**
+ * 対臓器（肺・腎・目系）の場合は粒子位置に近い左右側の中心アンカーを選択する
+ */
+function resolveOrganAnchorCenter(anchor, refPoint, targetVec) {
+  if (!anchor) return targetVec.set(0, 0.2, 0);
+  if (anchor.leftCenter && anchor.rightCenter) {
+    const chosen = refPoint.x >= 0 ? anchor.leftCenter : anchor.rightCenter;
+    return targetVec.set(chosen[0], chosen[1], chosen[2]);
+  }
+  const c = anchor.center || [0, 0.2, 0];
+  return targetVec.set(c[0], c[1], c[2]);
+}
 
 /**
  * ソフト発光グロー用スプライトテクスチャ（初回生成・共有キャッシュ）
@@ -252,7 +268,8 @@ function computeSegmentCameraFocus(segment) {
   if (segment.targetOrgan && !Array.isArray(segment.targetOrgan)) {
     const anchor = ORGAN_ANCHORS[segment.targetOrgan];
     if (anchor?.center) {
-      box.expandByPoint(new THREE.Vector3(...anchor.center));
+      const midPt = segment.points[Math.floor(segment.points.length / 2)] || segment.points[0] || [0, 0, 0];
+      box.expandByPoint(resolveOrganAnchorCenter(anchor, { x: midPt[0] }, new THREE.Vector3()));
     }
   }
 
@@ -475,12 +492,9 @@ export class FlowEngine {
       this.luoOrbitParticles.push({ mesh, mat, phase: (i / LUO_ORBIT_PARTICLE_COUNT) * Math.PI * 2 });
     }
 
-    // 5. 「属する」時の臓器中心直接接続ライン＆中心脈動スフィア
-    const connGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(),
-      new THREE.Vector3(),
-    ]);
-    this.belongConnectorMat = new THREE.LineBasicMaterial({
+    // 5. 「属する」時の臓器中心直接接続3Dビーム＆中心脈動スフィア
+    const connGeo = new THREE.CylinderGeometry(0.0022, 0.0022, 1, 8, 1);
+    this.belongConnectorMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(0xffffff),
       transparent: true,
       opacity: 0.85,
@@ -488,7 +502,7 @@ export class FlowEngine {
       depthWrite: false,
       toneMapped: false,
     });
-    this.belongConnectorLine = new THREE.Line(connGeo, this.belongConnectorMat);
+    this.belongConnectorLine = new THREE.Mesh(connGeo, this.belongConnectorMat);
     this.belongConnectorLine.visible = false;
     this.particleGroup.add(this.belongConnectorLine);
 
@@ -1000,14 +1014,15 @@ export class FlowEngine {
       this.segmentTime += dt * this.speed;
 
       if (this.segmentTime >= activeVis.duration) {
+        const allowAutoFocus = !this._userInteracting && this._manualOverrideCooldown <= 0;
         // 次ステップまたは次経脈へバトンタッチ
         if (this.segmentIndex + 1 < this.segmentVisuals.length) {
-          this.setSegment(this.segmentIndex + 1, 0, { focusCamera: true });
+          this.setSegment(this.segmentIndex + 1, 0, { focusCamera: allowAutoFocus });
         } else if (this.mode === 'continuous') {
           const nextM = getNextMeridian(this.currentMeridian.id);
-          this.loadMeridian(nextM.id, 0, { focusCamera: true });
+          this.loadMeridian(nextM.id, 0, { focusCamera: allowAutoFocus });
         } else if (this.loopIndividual) {
-          this.setSegment(0, 0, { focusCamera: true });
+          this.setSegment(0, 0, { focusCamera: allowAutoFocus });
         } else {
           this.segmentTime = activeVis.duration;
           this.isPlaying = false;
@@ -1162,11 +1177,18 @@ export class FlowEngine {
     const activeOrganKey = this._getActiveOrganAnchorKey(vis.data, localT);
     const activeAnchor = activeOrganKey ? ORGAN_ANCHORS[activeOrganKey] : null;
     if (isLuo && activeAnchor) {
-      const center = new THREE.Vector3(...(activeAnchor.center || [0, 0.2, 0]));
+      const center = resolveOrganAnchorCenter(activeAnchor, headPos, _organCenterScratch);
       const hasBounds = Array.isArray(activeAnchor.bounds) && activeAnchor.bounds.length === 3;
-      const rx = hasBounds ? activeAnchor.bounds[0] * 0.51 : (activeAnchor.radius || 0.05) * 1.06;
-      const ry = hasBounds ? activeAnchor.bounds[1] * 0.34 : (activeAnchor.radius || 0.05) * 0.58;
-      const rz = hasBounds ? activeAnchor.bounds[2] * 0.51 : (activeAnchor.radius || 0.05) * 1.06;
+      const isPairedLobe = Boolean(activeAnchor.leftCenter && activeAnchor.rightCenter);
+      const lobeRadius =
+        activeOrganKey === 'lungs'
+          ? 0.052
+          : activeOrganKey === 'kidneys'
+            ? 0.028
+            : (activeAnchor.radius || 0.05) * (isPairedLobe ? 0.92 : 1.06);
+      const rx = hasBounds ? activeAnchor.bounds[0] * 0.51 : lobeRadius;
+      const ry = hasBounds ? activeAnchor.bounds[1] * 0.34 : lobeRadius * 0.56;
+      const rz = hasBounds ? activeAnchor.bounds[2] * 0.51 : lobeRadius;
       for (const lp of this.luoOrbitParticles) {
         lp.mesh.visible = true;
         const ang = elapsed * 1.8 + lp.phase;
@@ -1184,19 +1206,19 @@ export class FlowEngine {
       }
     }
 
-    // 「属する」時は対象臓器の中心への直接接続ライン＋中心パルスを表示
+    // 「属する」時は対象臓器の中心への直接接続3Dビーム＋中心パルスを表示
     if (isBelong && activeAnchor?.center) {
-      const organCenter = new THREE.Vector3(...activeAnchor.center);
+      const organCenter = resolveOrganAnchorCenter(activeAnchor, headPos, _organCenterScratch);
       this.belongCenterPulse.visible = true;
       this.belongCenterPulse.position.copy(organCenter);
       this.belongCenterPulse.scale.setScalar(0.85 + 0.35 * Math.sin(elapsed * 5.2));
 
       const distToCenter = headPos.distanceTo(organCenter);
       if (distToCenter > 0.008 && distToCenter < 0.35) {
-        const posAttr = this.belongConnectorLine.geometry.attributes.position;
-        posAttr.setXYZ(0, headPos.x, headPos.y, headPos.z);
-        posAttr.setXYZ(1, organCenter.x, organCenter.y, organCenter.z);
-        posAttr.needsUpdate = true;
+        _beamDir.subVectors(organCenter, headPos).normalize();
+        this.belongConnectorLine.position.addVectors(headPos, organCenter).multiplyScalar(0.5);
+        this.belongConnectorLine.quaternion.setFromUnitVectors(UP_AXIS, _beamDir);
+        this.belongConnectorLine.scale.set(1, distToCenter, 1);
         this.belongConnectorLine.visible = true;
       } else {
         this.belongConnectorLine.visible = false;
