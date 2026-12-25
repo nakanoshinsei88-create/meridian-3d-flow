@@ -33,6 +33,7 @@ const TUBE_RADIUS_BELONG = 0.0074;
 
 const TRAIL_PARTICLE_COUNT = 14;
 const LUO_ORBIT_PARTICLE_COUNT = 10;
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
 /**
  * ソフト発光グロー用スプライトテクスチャ（初回生成・共有キャッシュ）
@@ -134,7 +135,7 @@ function createAcupointLabelSprite(text, accentHex) {
   });
 
   const sprite = new THREE.Sprite(material);
-  const worldScale = 0.00098;
+  const worldScale = 0.00084;
   sprite.scale.set(logicalW * worldScale, logicalH * worldScale, 1);
   sprite.renderOrder = 20;
   return sprite;
@@ -475,20 +476,35 @@ export class FlowEngine {
       this.luoOrbitParticles.push({ mesh, mat, phase: (i / LUO_ORBIT_PARTICLE_COUNT) * Math.PI * 2 });
     }
 
-    // 5. 「属する」時の臓器中心直接接続ライン＆中心脈動スフィア
-    const connGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(),
-      new THREE.Vector3(),
-    ]);
-    this.belongConnectorMat = new THREE.LineBasicMaterial({
+    // 5. 「属する」時の臓器中心直接接続チューブ（太実線＋強Bloom発光）＆中心脈動スフィア
+    this._tempBelongDir = new THREE.Vector3();
+    this.belongConnectorMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(0xffffff),
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.92,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
     });
-    this.belongConnectorLine = new THREE.Line(connGeo, this.belongConnectorMat);
+    this.belongConnectorHaloMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xffffff),
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.belongConnectorLine = new THREE.Group();
+    this.belongConnectorLine.name = 'belong-connector-tube';
+    const connCoreMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0036, 0.0036, 1, 10, 1),
+      this.belongConnectorMat
+    );
+    const connHaloMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0072, 0.0072, 1, 10, 1),
+      this.belongConnectorHaloMat
+    );
+    this.belongConnectorLine.add(connCoreMesh, connHaloMesh);
     this.belongConnectorLine.visible = false;
     this.particleGroup.add(this.belongConnectorLine);
 
@@ -549,6 +565,7 @@ export class FlowEngine {
     this.segmentVisuals = [];
     const baseColor = new THREE.Color(meridian.hexColor || meridian.color);
     const addedLabelPositions = [];
+    const addedLabelSpritePositions = [];
 
     let accDuration = 0;
 
@@ -672,11 +689,36 @@ export class FlowEngine {
           if (!tooClose) {
             sprite = createAcupointLabelSprite(ap.name, meridian.hexColor || meridian.color);
             if (sprite) {
-              // 身体中心から外側方向へ少しオフセットして視認性を確保
+              // 身体中心から外側方向へ少しオフセットし、隣接ラベル同士の重なりを自動回避
               const sideOffsetX = apPos.x >= 0 ? 0.032 : -0.032;
-              sprite.position.set(apPos.x + sideOffsetX, apPos.y + 0.018, apPos.z + 0.022);
+              const zOffset = apPos.z < -0.025 ? -0.022 : 0.022;
+              const candidates = [
+                [sideOffsetX, 0.018, zOffset],
+                [sideOffsetX, -0.024, zOffset],
+                [sideOffsetX * 1.65, 0.038, zOffset],
+                [sideOffsetX * 1.65, -0.038, zOffset],
+                [-sideOffsetX, 0.022, zOffset],
+              ];
+              let chosen = candidates[0];
+              for (const cand of candidates) {
+                const cx = apPos.x + cand[0];
+                const cy = apPos.y + cand[1];
+                const cz = apPos.z + cand[2];
+                const overlaps = addedLabelSpritePositions.some(
+                  (p) =>
+                    Math.abs(p.x - cx) < 0.085 &&
+                    Math.abs(p.y - cy) < 0.036 &&
+                    Math.abs(p.z - cz) < 0.06
+                );
+                if (!overlaps) {
+                  chosen = cand;
+                  break;
+                }
+              }
+              sprite.position.set(apPos.x + chosen[0], apPos.y + chosen[1], apPos.z + chosen[2]);
               this.labelsGroup.add(sprite);
               addedLabelPositions.push(apPos.clone());
+              addedLabelSpritePositions.push(sprite.position.clone());
             }
           }
           acupointNodes.push({ marker, markerMat, sprite });
@@ -730,7 +772,8 @@ export class FlowEngine {
       const fade = 1 - idx / TRAIL_PARTICLE_COUNT;
       tp.mat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.35 * fade));
     });
-    this.belongConnectorMat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.45).multiplyScalar(1.9));
+    this.belongConnectorMat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.55).multiplyScalar(2.0));
+    this.belongConnectorHaloMat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.25).multiplyScalar(1.4));
     this.belongCoreMat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.65).multiplyScalar(2.2));
     this.handoffRingMat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.4).multiplyScalar(1.8));
     for (const lp of this.luoOrbitParticles) {
@@ -1184,19 +1227,22 @@ export class FlowEngine {
       }
     }
 
-    // 「属する」時は対象臓器の中心への直接接続ライン＋中心パルスを表示
+    // 「属する」時は対象臓器の中心への直接接続チューブ＋中心パルスを表示
     if (isBelong && activeAnchor?.center) {
       const organCenter = new THREE.Vector3(...activeAnchor.center);
       this.belongCenterPulse.visible = true;
       this.belongCenterPulse.position.copy(organCenter);
       this.belongCenterPulse.scale.setScalar(0.85 + 0.35 * Math.sin(elapsed * 5.2));
 
-      const distToCenter = headPos.distanceTo(organCenter);
+      this._tempBelongDir.subVectors(organCenter, headPos);
+      const distToCenter = this._tempBelongDir.length();
       if (distToCenter > 0.008 && distToCenter < 0.35) {
-        const posAttr = this.belongConnectorLine.geometry.attributes.position;
-        posAttr.setXYZ(0, headPos.x, headPos.y, headPos.z);
-        posAttr.setXYZ(1, organCenter.x, organCenter.y, organCenter.z);
-        posAttr.needsUpdate = true;
+        this.belongConnectorLine.position.addVectors(headPos, organCenter).multiplyScalar(0.5);
+        this.belongConnectorLine.quaternion.setFromUnitVectors(
+          UP_AXIS,
+          this._tempBelongDir.divideScalar(distToCenter)
+        );
+        this.belongConnectorLine.scale.set(1, distToCenter, 1);
         this.belongConnectorLine.visible = true;
       } else {
         this.belongConnectorLine.visible = false;

@@ -840,7 +840,7 @@
       }
     }
 
-    /* 低画面高デバイス向け（11.6" Chromebook 1024x600・横向き端末など） */
+    /* 低画面高デバイス向け（11.6" Chromebook 1024x600・720pノート・横向き端末など） */
     @media (max-height: 760px) {
       .left-panel {
         overflow-y: auto;
@@ -848,14 +848,38 @@
       }
 
       .left-panel .panel-section {
-        padding: 9px 12px;
+        padding: 8px 12px;
         flex-shrink: 0;
+      }
+
+      .left-panel .panel-heading {
+        margin-bottom: 5px;
       }
 
       .meridian-list-wrap {
         flex: 0 0 auto;
-        min-height: 196px;
-        max-height: 44dvh;
+        min-height: 120px;
+        max-height: clamp(120px, 28dvh, 210px);
+        padding: 6px;
+        gap: 3px;
+      }
+
+      .meridian-item {
+        padding: 5px 8px;
+      }
+
+      .preset-grid {
+        gap: 4px;
+      }
+
+      .preset-btn {
+        padding: 3px 7px;
+        font-size: 11px;
+      }
+
+      .legend-list {
+        gap: 3px;
+        font-size: 11px;
       }
 
       .right-panel .detail-header {
@@ -870,6 +894,18 @@
       .detail-body {
         padding: 10px 12px;
         gap: 10px;
+      }
+    }
+
+    /* 超低画面高向け（1024x600 Chromebook・横向きスマホなど） */
+    @media (max-height: 640px) {
+      .meridian-list-wrap {
+        min-height: 98px;
+        max-height: 20dvh;
+      }
+
+      .left-panel .panel-section {
+        padding: 6px 11px;
       }
     }
 
@@ -915,8 +951,8 @@
 
       .left-panel .meridian-list-wrap {
         flex: 0 0 auto;
-        min-height: 192px;
-        max-height: 42dvh;
+        min-height: 156px;
+        max-height: 36dvh;
       }
 
       .left-panel.is-open {
@@ -1288,31 +1324,38 @@
     }
 
     function renderMeridianList(scrollToActive = false) {
-      dom.meridianList.innerHTML = '';
+      if (dom.meridianList.children.length !== MERIDIANS.length) {
+        dom.meridianList.innerHTML = '';
+        for (const m of MERIDIANS) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'meridian-item';
+          btn.setAttribute('role', 'option');
+          btn.dataset.meridianId = m.id;
+          btn.innerHTML = `
+            <span class="meridian-order">${String(m.order).padStart(2, '0')}</span>
+            <span class="meridian-dot" style="background:${m.color};box-shadow:0 0 8px ${m.color}88;"></span>
+            <span class="meridian-meta">
+              <span class="meridian-name">${escapeHtml(m.name)}</span>
+              <span class="meridian-sub">属:${escapeHtml(formatOrganName(m.belongOrgan))} ／ 絡:${escapeHtml(formatOrganName(m.luoOrgan))}</span>
+            </span>
+          `;
+          btn.addEventListener('click', () => {
+            selectMeridian(m.id, 0);
+            closeMobileDrawers();
+          });
+          dom.meridianList.appendChild(btn);
+        }
+      }
+
       let activeBtn = null;
-      for (const m of MERIDIANS) {
-        const isActive = m.id === state.meridianId;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `meridian-item${isActive ? ' active' : ''}`;
-        btn.setAttribute('role', 'option');
+      for (const btn of dom.meridianList.children) {
+        const isActive = btn.dataset.meridianId === state.meridianId;
+        btn.classList.toggle('active', isActive);
         btn.setAttribute('aria-selected', String(isActive));
-        btn.dataset.meridianId = m.id;
-        btn.innerHTML = `
-          <span class="meridian-order">${String(m.order).padStart(2, '0')}</span>
-          <span class="meridian-dot" style="background:${m.color};box-shadow:0 0 8px ${m.color}88;"></span>
-          <span class="meridian-meta">
-            <span class="meridian-name">${escapeHtml(m.name)}</span>
-            <span class="meridian-sub">属:${escapeHtml(formatOrganName(m.belongOrgan))} ／ 絡:${escapeHtml(formatOrganName(m.luoOrgan))}</span>
-          </span>
-        `;
-        btn.addEventListener('click', () => {
-          selectMeridian(m.id, 0);
-          closeMobileDrawers();
-        });
-        dom.meridianList.appendChild(btn);
         if (isActive) activeBtn = btn;
       }
+
       const activeIdx = MERIDIANS.findIndex((m) => m.id === state.meridianId);
       dom.meridianCountLabel.textContent = `${activeIdx + 1} / ${MERIDIANS.length}`;
 
@@ -1322,25 +1365,33 @@
     }
 
     function renderCameraPresets() {
-      dom.cameraPresets.innerHTML = '';
-      for (const preset of CAMERA_PRESETS) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `preset-btn${preset.id === state.activePreset ? ' active' : ''}`;
-        btn.textContent = preset.label;
-        btn.dataset.presetId = preset.id;
-        btn.addEventListener('click', () => {
-          state.activePreset = preset.id;
-          renderCameraPresets();
-          if (flowEngine) {
-            flowEngine.notifyManualCameraMove(2.5);
-          }
-          if (anatomyScene) {
-            anatomyScene.focusCameraPreset(preset);
-          }
-          closeMobileDrawers();
-        });
-        dom.cameraPresets.appendChild(btn);
+      if (dom.cameraPresets.children.length !== CAMERA_PRESETS.length) {
+        dom.cameraPresets.innerHTML = '';
+        for (const preset of CAMERA_PRESETS) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'preset-btn';
+          btn.textContent = preset.label;
+          btn.dataset.presetId = preset.id;
+          btn.addEventListener('click', () => {
+            state.activePreset = preset.id;
+            renderCameraPresets();
+            if (flowEngine) {
+              flowEngine.notifyManualCameraMove(2.5);
+            }
+            if (anatomyScene) {
+              anatomyScene.focusCameraPreset(preset);
+            }
+            closeMobileDrawers();
+          });
+          dom.cameraPresets.appendChild(btn);
+        }
+      }
+
+      for (const btn of dom.cameraPresets.children) {
+        const isActive = btn.dataset.presetId === state.activePreset;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', String(isActive));
       }
     }
 
@@ -1389,26 +1440,44 @@
         dom.textbookContent.appendChild(p);
       });
 
-      // ステップ一覧
+      // ステップ一覧（同一経脈内ではDOMを再利用してキーボードフォーカスを保持）
       dom.segmentCounter.textContent = `${state.segmentIndex + 1} / ${meridian.segments.length}`;
-      dom.segmentList.innerHTML = '';
-      meridian.segments.forEach((item, idx) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `segment-btn${idx === state.segmentIndex ? ' active' : ''}`;
-        const tags = [
-          item.pathType === 'internal' ? '体内' : '体表',
-          item.relation === 'belong' ? '属' : item.relation === 'luo' ? '絡' : null,
-          item.isBranch ? '支脈' : '本経',
-        ].filter(Boolean).join(' · ');
-        btn.innerHTML = `
-          <span class="segment-meta">Step ${idx + 1} ／ ${escapeHtml(tags)}</span>
-          <span class="segment-label">${escapeHtml(item.label)}</span>
-        `;
-        btn.addEventListener('click', () => {
-          selectMeridian(meridian.id, idx);
+      const needsRebuild =
+        dom.segmentList.dataset.meridianId !== meridian.id ||
+        dom.segmentList.children.length !== meridian.segments.length;
+
+      if (needsRebuild) {
+        dom.segmentList.dataset.meridianId = meridian.id;
+        dom.segmentList.innerHTML = '';
+        meridian.segments.forEach((item, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'segment-btn';
+          btn.dataset.segmentIndex = String(idx);
+          const tags = [
+            item.pathType === 'internal' ? '体内' : '体表',
+            item.relation === 'belong' ? '属' : item.relation === 'luo' ? '絡' : null,
+            item.isBranch ? '支脈' : '本経',
+          ].filter(Boolean).join(' · ');
+          btn.innerHTML = `
+            <span class="segment-meta">Step ${idx + 1} ／ ${escapeHtml(tags)}</span>
+            <span class="segment-label">${escapeHtml(item.label)}</span>
+          `;
+          btn.addEventListener('click', () => {
+            selectMeridian(meridian.id, idx);
+          });
+          dom.segmentList.appendChild(btn);
         });
-        dom.segmentList.appendChild(btn);
+      }
+
+      Array.from(dom.segmentList.children).forEach((btn, idx) => {
+        const isActive = idx === state.segmentIndex;
+        btn.classList.toggle('active', isActive);
+        if (isActive) {
+          btn.setAttribute('aria-current', 'step');
+        } else {
+          btn.removeAttribute('aria-current');
+        }
       });
 
       // FlowEngine 未初期化時のみステップ比からスライダーを更新
