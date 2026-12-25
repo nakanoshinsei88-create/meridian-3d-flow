@@ -672,9 +672,10 @@ export class FlowEngine {
           if (!tooClose) {
             sprite = createAcupointLabelSprite(ap.name, meridian.hexColor || meridian.color);
             if (sprite) {
-              // 身体中心から外側方向へ少しオフセットして視認性を確保
+              // 身体中心から外側・表層方向へ少しオフセットして視認性を確保
               const sideOffsetX = apPos.x >= 0 ? 0.032 : -0.032;
-              sprite.position.set(apPos.x + sideOffsetX, apPos.y + 0.018, apPos.z + 0.022);
+              const depthOffsetZ = apPos.z < -0.025 ? -0.026 : 0.022;
+              sprite.position.set(apPos.x + sideOffsetX, apPos.y + 0.018, apPos.z + depthOffsetZ);
               this.labelsGroup.add(sprite);
               addedLabelPositions.push(apPos.clone());
             }
@@ -1179,7 +1180,14 @@ export class FlowEngine {
 
     // 「属する」時は対象臓器の中心への直接接続ライン＋中心パルスを表示
     if (isBelong && activeAnchor?.center) {
-      const organCenter = new THREE.Vector3(...activeAnchor.center);
+      let organCenter = new THREE.Vector3(...activeAnchor.center);
+      if (activeAnchor.leftCenter && activeAnchor.rightCenter) {
+        const leftVec = new THREE.Vector3(...activeAnchor.leftCenter);
+        const rightVec = new THREE.Vector3(...activeAnchor.rightCenter);
+        organCenter = headPos.distanceToSquared(leftVec) <= headPos.distanceToSquared(rightVec)
+          ? leftVec
+          : rightVec;
+      }
       this.belongCenterPulse.visible = true;
       this.belongCenterPulse.position.copy(organCenter);
       this.belongCenterPulse.scale.setScalar(0.85 + 0.35 * Math.sin(elapsed * 5.2));
