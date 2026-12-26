@@ -530,13 +530,15 @@ function buildHumanSilhouette(xrayMat) {
   group.add(spineMesh);
 
   const vertebraCount = 20;
+  const zAxis = new THREE.Vector3(0, 0, 1);
   for (let i = 1; i < vertebraCount; i++) {
     const t = i / vertebraCount;
     const p = spineCurve.getPointAt(t);
+    const tangent = spineCurve.getTangentAt(t).normalize();
     const r = THREE.MathUtils.lerp(0.009, 0.014, t);
     const disc = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0014, 6, 14), spineMat);
     disc.position.copy(p);
-    disc.rotation.x = Math.PI / 2;
+    disc.quaternion.setFromUnitVectors(zAxis, tangent);
     group.add(disc);
   }
 
@@ -595,6 +597,12 @@ function buildHumanSilhouette(xrayMat) {
     ]);
     group.add(new THREE.Mesh(new THREE.TubeGeometry(pelvisCurve, 20, 0.0026, 6, false), spineMat));
   }
+
+  group.traverse((obj) => {
+    if (obj.isMesh) {
+      obj.renderOrder = obj.material === spineMat ? 5 : 6;
+    }
+  });
 
   return { group, spineMat };
 }
@@ -833,15 +841,17 @@ function buildOrgansAndZones() {
       depthWrite: false,
     });
 
-    const diaGeo = new THREE.SphereGeometry(1, 32, 14, 0, Math.PI * 2, 0, Math.PI * 0.44);
+    const diaGeo = new THREE.SphereGeometry(1, 32, 14, 0, Math.PI * 2, 0, Math.PI * 0.42);
+    const rimCos = Math.cos(Math.PI * 0.42);
     const pos = diaGeo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const y = pos.getY(i);
       const z = pos.getZ(i);
-      // 右側（x<0, 肝臓上）をわずかに高く、中央腱を少し窪ませる
-      const domeBoost = (x < 0 ? 0.012 : 0.005) * Math.sin(Math.abs(x) * Math.PI);
-      pos.setXYZ(i, x * 0.136, (y - 0.82) * 0.18 + domeBoost, z * 0.092);
+      const normY = THREE.MathUtils.clamp((y - rimCos) / (1 - rimCos), 0, 1);
+      // 右側（x<0, 肝臓上）をわずかに高く、周囲の肋骨付着縁は肝・胃の上端付近に収める
+      const domeBoost = (x < 0 ? 0.011 : 0.004) * Math.sin(Math.abs(x) * Math.PI) * normY;
+      pos.setXYZ(i, x * 0.128, -0.032 + normY * 0.054 + domeBoost, z * 0.074);
     }
     diaGeo.computeVertexNormals();
     const diaMesh = new THREE.Mesh(diaGeo, mat);
@@ -862,15 +872,23 @@ function buildOrgansAndZones() {
     const mat = makeOrganMaterial(anchor.color, { opacity: 0.68, emissiveIntensity: 0.14 });
     const meshes = [];
 
+    const tracheaPts = [
+      [0, 0.635, 0.028],
+      [0, 0.600, 0.028],
+      [0, 0.545, 0.024],
+      [0, 0.488, 0.015],
+    ];
+    const tracheaCurve = new THREE.CatmullRomCurve3(
+      tracheaPts.map((p) => new THREE.Vector3(p[0], p[1], p[2])),
+      false,
+      'catmullrom',
+      0.5
+    );
+
     // 喉頭＋気管主幹
     const tracheaMesh = new THREE.Mesh(
       createTaperedTubeGeometry(
-        [
-          [0, 0.635, 0.028],
-          [0, 0.600, 0.028],
-          [0, 0.545, 0.024],
-          [0, 0.488, 0.015],
-        ],
+        tracheaPts,
         (t) => sampleStops([0.013, 0.016, 0.011, 0.011], t),
         18,
         14,
@@ -901,11 +919,17 @@ function buildOrgansAndZones() {
       meshes.push(bronchus);
     }
 
-    // 気管軟骨輪ヒント
-    for (let y = 0.505; y <= 0.585; y += 0.014) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0018, 6, 16), mat);
-      ring.position.set(0, y, 0.023);
-      ring.rotation.x = Math.PI / 2;
+    // 気管軟骨輪ヒント（気管中心曲線と接線に厳密整列）
+    const zAxis = new THREE.Vector3(0, 0, 1);
+    const ringCount = 7;
+    for (let i = 0; i < ringCount; i++) {
+      const t = THREE.MathUtils.lerp(0.32, 0.88, i / (ringCount - 1));
+      const pt = tracheaCurve.getPointAt(t);
+      const tangent = tracheaCurve.getTangentAt(t).normalize();
+      const ringRadius = sampleStops([0.013, 0.016, 0.011, 0.011], t) * 1.04;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(ringRadius, 0.0017, 6, 16), mat);
+      ring.position.copy(pt);
+      ring.quaternion.setFromUnitVectors(zAxis, tangent);
       g.add(ring);
       meshes.push(ring);
     }
@@ -1351,6 +1375,19 @@ function buildOrgansAndZones() {
     });
   }
 
+  // 透過レイヤーの描画順を固定し、カメラ回転時の前後逆転（ポップ）を防止
+  for (const [id, entry] of registry.entries()) {
+    const isSanjiao = id.startsWith('sanjiao_');
+    const isTranslucentWrap = id === 'lungs' || id === 'pericardium' || id === 'diaphragm';
+    for (const mesh of entry.meshes) {
+      if (isSanjiao) {
+        mesh.renderOrder = mesh === entry.meshes[0] ? 3 : 4;
+      } else {
+        mesh.renderOrder = isTranslucentWrap ? 2 : 1;
+      }
+    }
+  }
+
   return { organsGroup, sanjiaoGroup, registry };
 }
 
@@ -1638,13 +1675,46 @@ export class AnatomyScene {
       return;
     }
 
+    const fromPos = this.camera.position.clone();
+    const fromTarget = this.controls.target.clone();
+    const fromOffset = fromPos.clone().sub(fromTarget);
+    const toOffset = toPos.clone().sub(toTarget);
+    const fromRadius = Math.max(fromOffset.length(), 0.05);
+    const toRadius = Math.max(toOffset.length(), 0.05);
+    const fromDir = fromOffset.lengthSq() > 1e-8
+      ? fromOffset.clone().normalize()
+      : new THREE.Vector3(0, 0, 1);
+    const toDir = toOffset.lengthSq() > 1e-8
+      ? toOffset.clone().normalize()
+      : new THREE.Vector3(0, 0, 1);
+
+    const dot = THREE.MathUtils.clamp(fromDir.dot(toDir), -1, 1);
+    let rotAxis = new THREE.Vector3().crossVectors(fromDir, toDir);
+    let rotAngle = Math.acos(dot);
+
+    if (dot < -0.995) {
+      // 正面↔背面など180度反転時は頭上を越えず水平方向へ滑らかに旋回させる
+      rotAxis = Math.abs(fromDir.y) > 0.96
+        ? new THREE.Vector3(1, 0, 0)
+        : new THREE.Vector3(0, 1, 0);
+      rotAngle = Math.PI;
+    } else if (rotAxis.lengthSq() <= 1e-10) {
+      rotAxis.set(0, 1, 0);
+      rotAngle = 0;
+    } else {
+      rotAxis.normalize();
+    }
+
     this.cameraAnim = {
-      fromPos: this.camera.position.clone(),
-      toPos,
-      fromTarget: this.controls.target.clone(),
+      fromTarget,
       toTarget,
+      fromDir,
+      fromRadius,
+      toRadius,
+      rotAxis,
+      rotAngle,
       elapsed: 0,
-      duration: 0.85,
+      duration: dot < -0.5 ? 1.05 : 0.85,
     };
   }
 
@@ -1725,7 +1795,7 @@ export class AnatomyScene {
       }
     }
 
-    // 3. カメラ補間アニメーション
+    // 3. カメラ補間アニメーション（球面軌道補間で体幹貫通を防止）
     if (this.cameraAnim) {
       this.cameraAnim.elapsed += dt;
       const rawT = Math.min(1, this.cameraAnim.elapsed / this.cameraAnim.duration);
@@ -1734,8 +1804,23 @@ export class AnatomyScene {
         ? 4 * rawT * rawT * rawT
         : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
 
-      this.camera.position.lerpVectors(this.cameraAnim.fromPos, this.cameraAnim.toPos, easeT);
-      this.controls.target.lerpVectors(this.cameraAnim.fromTarget, this.cameraAnim.toTarget, easeT);
+      const curTarget = new THREE.Vector3().lerpVectors(
+        this.cameraAnim.fromTarget,
+        this.cameraAnim.toTarget,
+        easeT
+      );
+      const curRadius = THREE.MathUtils.lerp(
+        this.cameraAnim.fromRadius,
+        this.cameraAnim.toRadius,
+        easeT
+      );
+      const curDir = this.cameraAnim.fromDir
+        .clone()
+        .applyAxisAngle(this.cameraAnim.rotAxis, this.cameraAnim.rotAngle * easeT)
+        .normalize();
+
+      this.controls.target.copy(curTarget);
+      this.camera.position.copy(curTarget).addScaledVector(curDir, curRadius);
       if (rawT >= 1) {
         this.cameraAnim = null;
       }
