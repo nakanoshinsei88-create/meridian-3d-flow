@@ -705,7 +705,7 @@
     .viewport-hud {
       position: fixed;
       top: calc(var(--header-h) + 12px);
-      left: 50%;
+      left: calc(50% + (var(--sidebar-w) - var(--detail-w)) / 2);
       transform: translateX(-50%);
       z-index: 15;
       max-width: calc(100vw - var(--sidebar-w) - var(--detail-w) - 48px);
@@ -746,6 +746,7 @@
     .hud-step {
       font-size: 12px;
       color: var(--text-secondary);
+      min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
     }
@@ -873,6 +874,23 @@
       }
     }
 
+    /* 極低画面高（横向きスマートフォンなど）では右パネル全体をスクロール可能に */
+    @media (max-height: 560px) {
+      .right-panel {
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
+
+      .right-panel .detail-header {
+        flex-shrink: 0;
+      }
+
+      .right-panel .detail-body {
+        flex: 0 0 auto;
+        overflow: visible;
+      }
+    }
+
     /* モバイル・タブレット向け (<= 820px) */
     @media (max-width: 820px) {
       .mobile-toggles {
@@ -894,6 +912,7 @@
 
       .viewport-hud {
         top: calc(var(--header-h) + 8px);
+        left: 50%;
         max-width: calc(100vw - 24px);
         padding: 6px 11px;
         gap: 6px;
@@ -901,8 +920,10 @@
 
       .side-panel {
         top: calc(var(--header-h) + 8px);
-        bottom: 98px;
+        bottom: calc(102px + env(safe-area-inset-bottom, 0px));
         width: min(320px, calc(100vw - 24px));
+        visibility: hidden;
+        transition: transform 0.24s ease, opacity 0.24s ease, visibility 0s linear 0.24s;
       }
 
       .left-panel {
@@ -923,6 +944,8 @@
         transform: translateX(0);
         opacity: 1;
         pointer-events: auto;
+        visibility: visible;
+        transition: transform 0.24s ease, opacity 0.24s ease, visibility 0s;
       }
 
       .right-panel {
@@ -935,10 +958,12 @@
         transform: translateX(0);
         opacity: 1;
         pointer-events: auto;
+        visibility: visible;
+        transition: transform 0.24s ease, opacity 0.24s ease, visibility 0s;
       }
 
       .playback-dock {
-        bottom: 10px;
+        bottom: calc(10px + env(safe-area-inset-bottom, 0px));
         padding: 8px 10px;
         flex-wrap: wrap;
         gap: 8px;
@@ -1281,37 +1306,48 @@
     function updateViewportHud(meridian, seg) {
       dom.hudDot.style.background = meridian.color;
       dom.hudDot.style.boxShadow = `0 0 8px ${meridian.color}`;
-      dom.hudMeridian.textContent = meridian.name;
+      dom.hudMeridian.textContent = state.mode === 'continuous'
+        ? `${meridian.order}/12 ${meridian.name}`
+        : meridian.name;
       dom.hudStep.textContent = `Step ${state.segmentIndex + 1}/${meridian.segments.length}: ${seg.label}`;
       dom.hudTag.dataset.state = seg.pathType;
       dom.hudTag.textContent = seg.pathType === 'internal' ? '体内透視' : '体表';
     }
 
     function renderMeridianList(scrollToActive = false) {
-      dom.meridianList.innerHTML = '';
       let activeBtn = null;
-      for (const m of MERIDIANS) {
-        const isActive = m.id === state.meridianId;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `meridian-item${isActive ? ' active' : ''}`;
-        btn.setAttribute('role', 'option');
-        btn.setAttribute('aria-selected', String(isActive));
-        btn.dataset.meridianId = m.id;
-        btn.innerHTML = `
-          <span class="meridian-order">${String(m.order).padStart(2, '0')}</span>
-          <span class="meridian-dot" style="background:${m.color};box-shadow:0 0 8px ${m.color}88;"></span>
-          <span class="meridian-meta">
-            <span class="meridian-name">${escapeHtml(m.name)}</span>
-            <span class="meridian-sub">属:${escapeHtml(formatOrganName(m.belongOrgan))} ／ 絡:${escapeHtml(formatOrganName(m.luoOrgan))}</span>
-          </span>
-        `;
-        btn.addEventListener('click', () => {
-          selectMeridian(m.id, 0);
-          closeMobileDrawers();
-        });
-        dom.meridianList.appendChild(btn);
-        if (isActive) activeBtn = btn;
+      if (dom.meridianList.children.length === MERIDIANS.length) {
+        for (const btn of dom.meridianList.children) {
+          const isActive = btn.dataset.meridianId === state.meridianId;
+          btn.classList.toggle('active', isActive);
+          btn.setAttribute('aria-selected', String(isActive));
+          if (isActive) activeBtn = btn;
+        }
+      } else {
+        dom.meridianList.innerHTML = '';
+        for (const m of MERIDIANS) {
+          const isActive = m.id === state.meridianId;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `meridian-item${isActive ? ' active' : ''}`;
+          btn.setAttribute('role', 'option');
+          btn.setAttribute('aria-selected', String(isActive));
+          btn.dataset.meridianId = m.id;
+          btn.innerHTML = `
+            <span class="meridian-order">${String(m.order).padStart(2, '0')}</span>
+            <span class="meridian-dot" style="background:${m.color};box-shadow:0 0 8px ${m.color}88;"></span>
+            <span class="meridian-meta">
+              <span class="meridian-name">${escapeHtml(m.name)}</span>
+              <span class="meridian-sub">属:${escapeHtml(formatOrganName(m.belongOrgan))} ／ 絡:${escapeHtml(formatOrganName(m.luoOrgan))}</span>
+            </span>
+          `;
+          btn.addEventListener('click', () => {
+            selectMeridian(m.id, 0);
+            closeMobileDrawers();
+          });
+          dom.meridianList.appendChild(btn);
+          if (isActive) activeBtn = btn;
+        }
       }
       const activeIdx = MERIDIANS.findIndex((m) => m.id === state.meridianId);
       dom.meridianCountLabel.textContent = `${activeIdx + 1} / ${MERIDIANS.length}`;
@@ -1322,11 +1358,22 @@
     }
 
     function renderCameraPresets() {
+      if (dom.cameraPresets.children.length === CAMERA_PRESETS.length) {
+        for (const btn of dom.cameraPresets.children) {
+          const isActive = btn.dataset.presetId === state.activePreset;
+          btn.classList.toggle('active', isActive);
+          btn.setAttribute('aria-pressed', String(isActive));
+        }
+        return;
+      }
+
       dom.cameraPresets.innerHTML = '';
       for (const preset of CAMERA_PRESETS) {
+        const isActive = preset.id === state.activePreset;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `preset-btn${preset.id === state.activePreset ? ' active' : ''}`;
+        btn.className = `preset-btn${isActive ? ' active' : ''}`;
+        btn.setAttribute('aria-pressed', String(isActive));
         btn.textContent = preset.label;
         btn.dataset.presetId = preset.id;
         btn.addEventListener('click', () => {
@@ -1389,27 +1436,53 @@
         dom.textbookContent.appendChild(p);
       });
 
-      // ステップ一覧
+      // ステップ一覧（同一経脈内のステップ切替ではボタンを再生成せずフォーカスを維持）
       dom.segmentCounter.textContent = `${state.segmentIndex + 1} / ${meridian.segments.length}`;
-      dom.segmentList.innerHTML = '';
-      meridian.segments.forEach((item, idx) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `segment-btn${idx === state.segmentIndex ? ' active' : ''}`;
-        const tags = [
-          item.pathType === 'internal' ? '体内' : '体表',
-          item.relation === 'belong' ? '属' : item.relation === 'luo' ? '絡' : null,
-          item.isBranch ? '支脈' : '本経',
-        ].filter(Boolean).join(' · ');
-        btn.innerHTML = `
-          <span class="segment-meta">Step ${idx + 1} ／ ${escapeHtml(tags)}</span>
-          <span class="segment-label">${escapeHtml(item.label)}</span>
-        `;
-        btn.addEventListener('click', () => {
-          selectMeridian(meridian.id, idx);
+      const sameMeridianList =
+        dom.segmentList.dataset.meridianId === meridian.id &&
+        dom.segmentList.children.length === meridian.segments.length;
+
+      let activeStepBtn = null;
+      if (sameMeridianList) {
+        Array.from(dom.segmentList.children).forEach((btn, idx) => {
+          const isActive = idx === state.segmentIndex;
+          btn.classList.toggle('active', isActive);
+          if (isActive) {
+            btn.setAttribute('aria-current', 'step');
+            activeStepBtn = btn;
+          } else {
+            btn.removeAttribute('aria-current');
+          }
         });
-        dom.segmentList.appendChild(btn);
-      });
+      } else {
+        dom.segmentList.innerHTML = '';
+        dom.segmentList.dataset.meridianId = meridian.id;
+        meridian.segments.forEach((item, idx) => {
+          const isActive = idx === state.segmentIndex;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `segment-btn${isActive ? ' active' : ''}`;
+          if (isActive) btn.setAttribute('aria-current', 'step');
+          const tags = [
+            item.pathType === 'internal' ? '体内' : '体表',
+            item.relation === 'belong' ? '属' : item.relation === 'luo' ? '絡' : null,
+            item.isBranch ? '支脈' : '本経',
+          ].filter(Boolean).join(' · ');
+          btn.innerHTML = `
+            <span class="segment-meta">Step ${idx + 1} ／ ${escapeHtml(tags)}</span>
+            <span class="segment-label">${escapeHtml(item.label)}</span>
+          `;
+          btn.addEventListener('click', () => {
+            selectMeridian(meridian.id, idx);
+          });
+          dom.segmentList.appendChild(btn);
+          if (isActive) activeStepBtn = btn;
+        });
+      }
+
+      if (activeStepBtn && document.activeElement !== activeStepBtn) {
+        activeStepBtn.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
 
       // FlowEngine 未初期化時のみステップ比からスライダーを更新
       if (!flowEngine && !isScrubbing) {
@@ -1487,19 +1560,45 @@
       renderDetail();
     }
 
-    function closeMobileDrawers() {
+    const desktopMedia = window.matchMedia('(min-width: 821px)');
+    let lastDrawerTrigger = null;
+
+    function syncDrawerAccessibility() {
+      const isDesktop = desktopMedia.matches;
+      for (const panel of [dom.leftPanel, dom.rightPanel]) {
+        if (isDesktop) {
+          panel.inert = false;
+          panel.removeAttribute('aria-hidden');
+        } else {
+          const isOpen = panel.classList.contains('is-open');
+          panel.inert = !isOpen;
+          panel.setAttribute('aria-hidden', String(!isOpen));
+        }
+      }
+    }
+
+    function closeMobileDrawers(restoreFocus = false) {
       dom.leftPanel.classList.remove('is-open');
       dom.rightPanel.classList.remove('is-open');
       dom.drawerBackdrop.classList.remove('is-open');
       dom.toggleLeftPanel.setAttribute('aria-expanded', 'false');
       dom.toggleRightPanel.setAttribute('aria-expanded', 'false');
+      syncDrawerAccessibility();
+      if (restoreFocus && lastDrawerTrigger && !desktopMedia.matches) {
+        lastDrawerTrigger.focus();
+      }
+      lastDrawerTrigger = null;
     }
 
     function openMobileDrawer(panel, toggleBtn) {
-      closeMobileDrawers();
+      closeMobileDrawers(false);
+      lastDrawerTrigger = toggleBtn;
       panel.classList.add('is-open');
       dom.drawerBackdrop.classList.add('is-open');
       toggleBtn.setAttribute('aria-expanded', 'true');
+      syncDrawerAccessibility();
+      const closeBtn = panel.querySelector('.drawer-close-btn');
+      if (closeBtn) closeBtn.focus();
     }
 
     // 3D エンジン初期化 & イベント統合
@@ -1675,13 +1774,13 @@
       }
     });
 
-    dom.drawerBackdrop.addEventListener('click', closeMobileDrawers);
-    document.getElementById('close-left-drawer')?.addEventListener('click', closeMobileDrawers);
-    document.getElementById('close-right-drawer')?.addEventListener('click', closeMobileDrawers);
+    dom.drawerBackdrop.addEventListener('click', () => closeMobileDrawers());
+    document.getElementById('close-left-drawer')?.addEventListener('click', () => closeMobileDrawers(true));
+    document.getElementById('close-right-drawer')?.addEventListener('click', () => closeMobileDrawers(true));
 
-    const desktopMedia = window.matchMedia('(min-width: 821px)');
     desktopMedia.addEventListener('change', (e) => {
       if (e.matches) closeMobileDrawers();
+      else syncDrawerAccessibility();
     });
 
     // キーボードショートカット（学習操作の快適化）
@@ -1690,7 +1789,11 @@
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
 
       if (e.key === 'Escape') {
-        closeMobileDrawers();
+        const hadOpenDrawer =
+          dom.leftPanel.classList.contains('is-open') || dom.rightPanel.classList.contains('is-open');
+        if (hadOpenDrawer) {
+          closeMobileDrawers(true);
+        }
       } else if (e.key === ' ' && tag !== 'BUTTON') {
         e.preventDefault();
         dom.btnPlayPause.click();
@@ -1707,6 +1810,7 @@
     renderMeridianList();
     renderCameraPresets();
     renderDetail();
+    syncDrawerAccessibility();
     init3DEngine();
 
     // デバッグ・検証・拡張用ブリッジ公開
