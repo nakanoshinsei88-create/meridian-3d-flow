@@ -241,6 +241,22 @@ function createDashedBeadGroup(curve, color, beadRadius = 0.0022) {
 }
 
 /**
+ * 肺・腎・目系など左右対称臓器のアクティブ側中心座標を解決する
+ */
+function resolveAnchorCenter(anchor, points) {
+  if (!anchor) return null;
+  if (anchor.leftCenter && anchor.rightCenter) {
+    let avgX = 0;
+    if (Array.isArray(points) && points.length > 0) {
+      for (const p of points) avgX += p[0];
+      avgX /= points.length;
+    }
+    return avgX < -0.01 ? anchor.rightCenter : anchor.leftCenter;
+  }
+  return anchor.center || null;
+}
+
+/**
  * セグメントの3Dバウンディング・位置特徴から最適カメラターゲットとオフセットを算出
  */
 function computeSegmentCameraFocus(segment) {
@@ -251,8 +267,9 @@ function computeSegmentCameraFocus(segment) {
   // 対象臓器が指定されている場合は臓器中心も考慮
   if (segment.targetOrgan && !Array.isArray(segment.targetOrgan)) {
     const anchor = ORGAN_ANCHORS[segment.targetOrgan];
-    if (anchor?.center) {
-      box.expandByPoint(new THREE.Vector3(...anchor.center));
+    const resolvedCenter = resolveAnchorCenter(anchor, segment.points);
+    if (resolvedCenter) {
+      box.expandByPoint(new THREE.Vector3(...resolvedCenter));
     }
   }
 
@@ -265,14 +282,18 @@ function computeSegmentCameraFocus(segment) {
   // 背面判定（膀胱経・大椎・肩甲部・肘頭後面など）
   let avgZ = 0;
   let avgX = 0;
+  let minZ = Infinity;
   for (const p of segment.points) {
     avgZ += p[2];
     avgX += p[0];
+    if (p[2] < minZ) minZ = p[2];
   }
   avgZ /= segment.points.length;
   avgX /= segment.points.length;
 
-  const isBackSide = avgZ < -0.018 && segment.pathType === 'surface';
+  const isBackSide =
+    segment.pathType === 'surface' &&
+    (avgZ < -0.018 || (avgZ < 0 && minZ < -0.065));
   const isUpperLimb = avgX > 0.21;
   const dist = THREE.MathUtils.clamp(0.56 + span * 1.18, 0.60, 1.58);
 
@@ -1161,12 +1182,22 @@ export class FlowEngine {
     // 「絡う」時は対象臓器・三焦エリアの外周を周回する小粒子を表示
     const activeOrganKey = this._getActiveOrganAnchorKey(vis.data, localT);
     const activeAnchor = activeOrganKey ? ORGAN_ANCHORS[activeOrganKey] : null;
-    if (isLuo && activeAnchor) {
-      const center = new THREE.Vector3(...(activeAnchor.center || [0, 0.2, 0]));
+    const resolvedCenter = resolveAnchorCenter(activeAnchor, vis.data.points);
+    if (isLuo && activeAnchor && resolvedCenter) {
+      const center = new THREE.Vector3(...resolvedCenter);
       const hasBounds = Array.isArray(activeAnchor.bounds) && activeAnchor.bounds.length === 3;
-      const rx = hasBounds ? activeAnchor.bounds[0] * 0.51 : (activeAnchor.radius || 0.05) * 1.06;
-      const ry = hasBounds ? activeAnchor.bounds[1] * 0.34 : (activeAnchor.radius || 0.05) * 0.58;
-      const rz = hasBounds ? activeAnchor.bounds[2] * 0.51 : (activeAnchor.radius || 0.05) * 1.06;
+      let rx = hasBounds ? activeAnchor.bounds[0] * 0.51 : (activeAnchor.radius || 0.05) * 1.06;
+      let ry = hasBounds ? activeAnchor.bounds[1] * 0.34 : (activeAnchor.radius || 0.05) * 0.58;
+      let rz = hasBounds ? activeAnchor.bounds[2] * 0.51 : (activeAnchor.radius || 0.05) * 1.06;
+      if (activeOrganKey === 'lungs') {
+        rx = 0.044;
+        ry = 0.068;
+        rz = 0.056;
+      } else if (activeOrganKey === 'kidneys') {
+        rx = 0.026;
+        ry = 0.028;
+        rz = 0.022;
+      }
       for (const lp of this.luoOrbitParticles) {
         lp.mesh.visible = true;
         const ang = elapsed * 1.8 + lp.phase;
@@ -1185,8 +1216,8 @@ export class FlowEngine {
     }
 
     // 「属する」時は対象臓器の中心への直接接続ライン＋中心パルスを表示
-    if (isBelong && activeAnchor?.center) {
-      const organCenter = new THREE.Vector3(...activeAnchor.center);
+    if (isBelong && resolvedCenter) {
+      const organCenter = new THREE.Vector3(...resolvedCenter);
       this.belongCenterPulse.visible = true;
       this.belongCenterPulse.position.copy(organCenter);
       this.belongCenterPulse.scale.setScalar(0.85 + 0.35 * Math.sin(elapsed * 5.2));
