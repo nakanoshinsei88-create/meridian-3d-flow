@@ -530,13 +530,15 @@ function buildHumanSilhouette(xrayMat) {
   group.add(spineMesh);
 
   const vertebraCount = 20;
+  const zAxis = new THREE.Vector3(0, 0, 1);
   for (let i = 1; i < vertebraCount; i++) {
     const t = i / vertebraCount;
     const p = spineCurve.getPointAt(t);
+    const tangent = spineCurve.getTangentAt(t).normalize();
     const r = THREE.MathUtils.lerp(0.009, 0.014, t);
     const disc = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0014, 6, 14), spineMat);
     disc.position.copy(p);
-    disc.rotation.x = Math.PI / 2;
+    disc.quaternion.setFromUnitVectors(zAxis, tangent);
     group.add(disc);
   }
 
@@ -629,7 +631,9 @@ function buildOrgansAndZones() {
 
   function registerOrgan(id, group, meshes, opts = {}) {
     const materials = [];
+    const renderOrder = opts.renderOrder ?? 1;
     for (const m of meshes) {
+      m.renderOrder = renderOrder;
       if (m.material && !materials.includes(m.material)) {
         materials.push(m.material);
       }
@@ -725,6 +729,7 @@ function buildOrgansAndZones() {
       passEmissive: 0.14,
       luoEmissive: 0.24,
       belongEmissive: 0.56,
+      renderOrder: 2,
     });
   }
 
@@ -816,6 +821,7 @@ function buildOrgansAndZones() {
       baseOpacity: 0.26,
       luoEmissive: 0.72,
       belongEmissive: 1.9,
+      renderOrder: 3,
     });
   }
 
@@ -835,13 +841,16 @@ function buildOrgansAndZones() {
 
     const diaGeo = new THREE.SphereGeometry(1, 32, 14, 0, Math.PI * 2, 0, Math.PI * 0.44);
     const pos = diaGeo.attributes.position;
+    const rimY = Math.cos(Math.PI * 0.44);
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const y = pos.getY(i);
       const z = pos.getZ(i);
-      // 右側（x<0, 肝臓上）をわずかに高く、中央腱を少し窪ませる
-      const domeBoost = (x < 0 ? 0.012 : 0.005) * Math.sin(Math.abs(x) * Math.PI);
-      pos.setXYZ(i, x * 0.136, (y - 0.82) * 0.18 + domeBoost, z * 0.092);
+      // 球冠 (y: rimY..1.0) を y=0.318(辺縁)〜0.368(右ドーム頂) に収め、肝・胃・脾と重ならないようにする
+      const normY = THREE.MathUtils.clamp((y - rimY) / (1 - rimY), 0, 1);
+      const domeBoost = (x < 0 ? 0.010 : 0.004) * Math.sin(Math.abs(x) * Math.PI);
+      const centralDip = Math.abs(x) < 0.28 ? -0.004 * (1 - Math.abs(x) / 0.28) * normY : 0;
+      pos.setXYZ(i, x * 0.132, -0.022 + normY * 0.046 + domeBoost + centralDip, z * 0.088);
     }
     diaGeo.computeVertexNormals();
     const diaMesh = new THREE.Mesh(diaGeo, mat);
@@ -849,7 +858,11 @@ function buildOrgansAndZones() {
     g.add(diaMesh);
 
     organsGroup.add(g);
-    registerOrgan('diaphragm', g, [diaMesh], { baseEmissive: 0.10, baseOpacity: 0.32 });
+    registerOrgan('diaphragm', g, [diaMesh], {
+      baseEmissive: 0.10,
+      baseOpacity: 0.32,
+      renderOrder: 2,
+    });
   }
 
   // --------------------------------------------------------------------------
@@ -862,15 +875,20 @@ function buildOrgansAndZones() {
     const mat = makeOrganMaterial(anchor.color, { opacity: 0.68, emissiveIntensity: 0.14 });
     const meshes = [];
 
+    const tracheaPoints = [
+      [0, 0.635, 0.028],
+      [0, 0.600, 0.028],
+      [0, 0.545, 0.024],
+      [0, 0.488, 0.015],
+    ];
+    const tracheaCurve = new THREE.CatmullRomCurve3(
+      tracheaPoints.map((p) => new THREE.Vector3(p[0], p[1], p[2]))
+    );
+
     // 喉頭＋気管主幹
     const tracheaMesh = new THREE.Mesh(
       createTaperedTubeGeometry(
-        [
-          [0, 0.635, 0.028],
-          [0, 0.600, 0.028],
-          [0, 0.545, 0.024],
-          [0, 0.488, 0.015],
-        ],
+        tracheaPoints,
         (t) => sampleStops([0.013, 0.016, 0.011, 0.011], t),
         18,
         14,
@@ -901,11 +919,16 @@ function buildOrgansAndZones() {
       meshes.push(bronchus);
     }
 
-    // 気管軟骨輪ヒント
-    for (let y = 0.505; y <= 0.585; y += 0.014) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0018, 6, 16), mat);
-      ring.position.set(0, y, 0.023);
-      ring.rotation.x = Math.PI / 2;
+    // 気管軟骨輪ヒント（気管主軸カーブの位置・接線に整列）
+    const zAxis = new THREE.Vector3(0, 0, 1);
+    const ringCount = 7;
+    for (let i = 0; i < ringCount; i++) {
+      const t = THREE.MathUtils.lerp(0.36, 0.90, i / (ringCount - 1));
+      const p = tracheaCurve.getPointAt(t);
+      const tangent = tracheaCurve.getTangentAt(t).normalize();
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0115, 0.0017, 6, 16), mat);
+      ring.position.copy(p);
+      ring.quaternion.setFromUnitVectors(zAxis, tangent);
       g.add(ring);
       meshes.push(ring);
     }
@@ -1348,6 +1371,7 @@ function buildOrgansAndZones() {
       baseOpacity: 0.25,
       luoEmissive: 0.85,
       belongEmissive: 2.1,
+      renderOrder: 4,
     });
   }
 
@@ -1455,6 +1479,9 @@ export class AnatomyScene {
     // 8. 人体シルエット（ガラス／レントゲン調）
     this.xrayMaterial = createSilhouetteShaderMaterial();
     const { group: silhouetteGroup, spineMat } = buildHumanSilhouette(this.xrayMaterial);
+    silhouetteGroup.traverse((obj) => {
+      if (obj.isMesh) obj.renderOrder = 5;
+    });
     this.silhouetteGroup = silhouetteGroup;
     this.spineMaterial = spineMat;
     this.scene.add(this.silhouetteGroup);
