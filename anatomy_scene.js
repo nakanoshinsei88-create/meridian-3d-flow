@@ -337,6 +337,7 @@ function buildHumanSilhouette(xrayMat) {
   ];
   const torsoMesh = new THREE.Mesh(createLoftedBodyGeometry(torsoRings, 52), xrayMat);
   torsoMesh.name = 'silhouette-torso';
+  torsoMesh.renderOrder = -1;
   group.add(torsoMesh);
 
   // 2. 頭部・顔面輪郭・鼻梁・両耳（y=0.684 〜 0.900）
@@ -353,6 +354,7 @@ function buildHumanSilhouette(xrayMat) {
   ];
   const headMesh = new THREE.Mesh(createLoftedBodyGeometry(headRings, 44), xrayMat);
   headMesh.name = 'silhouette-head';
+  headMesh.renderOrder = -1;
   group.add(headMesh);
 
   // 鼻梁（滑らかな立体テーパー造形）
@@ -370,6 +372,7 @@ function buildHumanSilhouette(xrayMat) {
   );
   const noseMesh = new THREE.Mesh(noseGeo, xrayMat);
   noseMesh.name = 'silhouette-nose';
+  noseMesh.renderOrder = -1;
   group.add(noseMesh);
 
   for (const side of [1, -1]) {
@@ -377,6 +380,7 @@ function buildHumanSilhouette(xrayMat) {
     ear.scale.set(0.38, 1.42, 0.82);
     ear.position.set(side * 0.074, 0.770, -0.006);
     ear.rotation.z = side * -0.10;
+    ear.renderOrder = -1;
     group.add(ear);
   }
 
@@ -387,6 +391,7 @@ function buildHumanSilhouette(xrayMat) {
     deltoid.scale.set(0.96, 1.12, 0.88);
     deltoid.position.set(side * 0.178, 0.502, 0.004);
     deltoid.rotation.z = side * -0.25;
+    deltoid.renderOrder = -1;
     group.add(deltoid);
 
     const armPoints = [
@@ -414,6 +419,7 @@ function buildHumanSilhouette(xrayMat) {
       xrayMat
     );
     armMesh.name = `silhouette-arm-${side > 0 ? 'L' : 'R'}`;
+    armMesh.renderOrder = -1;
     group.add(armMesh);
 
     // 手掌（解剖学的正位: 扁平で +Z 側に手のひら）
@@ -428,12 +434,15 @@ function buildHumanSilhouette(xrayMat) {
       18,
       true
     );
-    group.add(new THREE.Mesh(palmGeo, xrayMat));
+    const palmMesh = new THREE.Mesh(palmGeo, xrayMat);
+    palmMesh.renderOrder = -1;
+    group.add(palmMesh);
 
     // 母指球（肺経の走行ランドマーク）
     const thenar = new THREE.Mesh(new THREE.SphereGeometry(0.015, 12, 10), xrayMat);
     thenar.scale.set(0.85, 1.35, 0.72);
     thenar.position.set(side * 0.336, -0.054, 0.030);
+    thenar.renderOrder = -1;
     group.add(thenar);
 
     // 5本の指（肺経=母指、大腸経=示指、心包経=中指、三焦経=薬指、心・小腸経=小指）
@@ -452,7 +461,9 @@ function buildHumanSilhouette(xrayMat) {
         10,
         true
       );
-      group.add(new THREE.Mesh(digitGeo, xrayMat));
+      const digitMesh = new THREE.Mesh(digitGeo, xrayMat);
+      digitMesh.renderOrder = -1;
+      group.add(digitMesh);
     }
   }
 
@@ -483,12 +494,14 @@ function buildHumanSilhouette(xrayMat) {
       xrayMat
     );
     legMesh.name = `silhouette-leg-${side > 0 ? 'L' : 'R'}`;
+    legMesh.renderOrder = -1;
     group.add(legMesh);
 
     // 膝蓋骨のさりげない前面立体感
     const patella = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 10), xrayMat);
     patella.scale.set(0.95, 1.05, 0.55);
     patella.position.set(side * 0.114, -0.435, 0.054);
+    patella.renderOrder = -1;
     group.add(patella);
 
     // 足部（踵 z=-0.048 〜 足先 z=+0.150、足底 y=-0.88）
@@ -504,7 +517,9 @@ function buildHumanSilhouette(xrayMat) {
       16,
       true
     );
-    group.add(new THREE.Mesh(footGeo, xrayMat));
+    const footMesh = new THREE.Mesh(footGeo, xrayMat);
+    footMesh.renderOrder = -1;
+    group.add(footMesh);
   }
 
   // 5. 解剖学骨格リファレンス（レントゲン調の脊椎・胸郭・鎖骨・骨盤ガイド）
@@ -527,16 +542,20 @@ function buildHumanSilhouette(xrayMat) {
   ]);
   const spineMesh = new THREE.Mesh(new THREE.TubeGeometry(spineCurve, 34, 0.0042, 8, false), spineMat);
   spineMesh.name = 'silhouette-spine-axis';
+  spineMesh.renderOrder = -1;
   group.add(spineMesh);
 
+  const zAxis = new THREE.Vector3(0, 0, 1);
   const vertebraCount = 20;
   for (let i = 1; i < vertebraCount; i++) {
     const t = i / vertebraCount;
     const p = spineCurve.getPointAt(t);
+    const tangent = spineCurve.getTangentAt(t).normalize();
     const r = THREE.MathUtils.lerp(0.009, 0.014, t);
     const disc = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0014, 6, 14), spineMat);
     disc.position.copy(p);
-    disc.rotation.x = Math.PI / 2;
+    disc.quaternion.setFromUnitVectors(zAxis, tangent);
+    disc.renderOrder = -1;
     group.add(disc);
   }
 
@@ -547,7 +566,9 @@ function buildHumanSilhouette(xrayMat) {
     new THREE.Vector3(0, 0.370, 0.098),
     new THREE.Vector3(0, 0.335, 0.092),
   ]);
-  group.add(new THREE.Mesh(new THREE.TubeGeometry(sternumCurve, 16, 0.0055, 8, false), spineMat));
+  const sternumMesh = new THREE.Mesh(new THREE.TubeGeometry(sternumCurve, 16, 0.0055, 8, false), spineMat);
+  sternumMesh.renderOrder = -1;
+  group.add(sternumMesh);
 
   // 5c. 左右鎖骨（大鎖骨上窩のランドマーク）
   for (const side of [1, -1]) {
@@ -557,7 +578,9 @@ function buildHumanSilhouette(xrayMat) {
       new THREE.Vector3(side * 0.125, 0.548, 0.036),
       new THREE.Vector3(side * 0.165, 0.532, 0.006),
     ]);
-    group.add(new THREE.Mesh(new THREE.TubeGeometry(clavicleCurve, 18, 0.0032, 8, false), spineMat));
+    const clavMesh = new THREE.Mesh(new THREE.TubeGeometry(clavicleCurve, 18, 0.0032, 8, false), spineMat);
+    clavMesh.renderOrder = -1;
+    group.add(clavMesh);
   }
 
   // 5d. 胸郭・肋骨ケージ（7対の細いレントゲン肋骨アーチ）
@@ -580,7 +603,9 @@ function buildHumanSilhouette(xrayMat) {
         new THREE.Vector3(side * rib.rx * 0.70, rib.yFront + 0.002, rib.zFront * 0.85),
         new THREE.Vector3(endX, rib.yFront, rib.zFront),
       ]);
-      group.add(new THREE.Mesh(new THREE.TubeGeometry(ribCurve, 22, 0.0020, 6, false), spineMat));
+      const ribMesh = new THREE.Mesh(new THREE.TubeGeometry(ribCurve, 22, 0.0020, 6, false), spineMat);
+      ribMesh.renderOrder = -1;
+      group.add(ribMesh);
     }
   }
 
@@ -593,7 +618,9 @@ function buildHumanSilhouette(xrayMat) {
       new THREE.Vector3(side * 0.095, -0.025, 0.062),
       new THREE.Vector3(side * 0.015, -0.052, 0.070),
     ]);
-    group.add(new THREE.Mesh(new THREE.TubeGeometry(pelvisCurve, 20, 0.0026, 6, false), spineMat));
+    const pelvisMesh = new THREE.Mesh(new THREE.TubeGeometry(pelvisCurve, 20, 0.0026, 6, false), spineMat);
+    pelvisMesh.renderOrder = -1;
+    group.add(pelvisMesh);
   }
 
   return { group, spineMat };
@@ -629,7 +656,9 @@ function buildOrgansAndZones() {
 
   function registerOrgan(id, group, meshes, opts = {}) {
     const materials = [];
+    const order = opts.renderOrder ?? -6;
     for (const m of meshes) {
+      m.renderOrder = order;
       if (m.material && !materials.includes(m.material)) {
         materials.push(m.material);
       }
@@ -725,6 +754,7 @@ function buildOrgansAndZones() {
       passEmissive: 0.14,
       luoEmissive: 0.24,
       belongEmissive: 0.56,
+      renderOrder: -4,
     });
   }
 
@@ -816,6 +846,7 @@ function buildOrgansAndZones() {
       baseOpacity: 0.26,
       luoEmissive: 0.72,
       belongEmissive: 1.9,
+      renderOrder: -3,
     });
   }
 
@@ -833,15 +864,20 @@ function buildOrgansAndZones() {
       depthWrite: false,
     });
 
-    const diaGeo = new THREE.SphereGeometry(1, 32, 14, 0, Math.PI * 2, 0, Math.PI * 0.44);
+    const phiLength = Math.PI * 0.44;
+    const minY = Math.cos(phiLength);
+    const diaGeo = new THREE.SphereGeometry(1, 32, 16, 0, Math.PI * 2, 0, phiLength);
     const pos = diaGeo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const y = pos.getY(i);
       const z = pos.getZ(i);
-      // 右側（x<0, 肝臓上）をわずかに高く、中央腱を少し窪ませる
-      const domeBoost = (x < 0 ? 0.012 : 0.005) * Math.sin(Math.abs(x) * Math.PI);
-      pos.setXYZ(i, x * 0.136, (y - 0.82) * 0.18 + domeBoost, z * 0.092);
+      // 胸腹境界 (y ≈ 0.322 〜 0.368) に収め、肝・胃・脾との貫通を防止
+      const yn = THREE.MathUtils.clamp((y - minY) / (1 - minY), 0, 1);
+      const baseDomeY = THREE.MathUtils.lerp(-0.018, 0.018, Math.pow(yn, 0.85));
+      const hemiBoost = (x < 0 ? 0.011 : 0.004) * Math.sin(Math.min(1, Math.abs(x) * 1.4) * Math.PI) * yn;
+      const centralDip = -0.005 * Math.exp(-(x * x + z * z) * 10);
+      pos.setXYZ(i, x * 0.132, baseDomeY + hemiBoost + centralDip, z * 0.088);
     }
     diaGeo.computeVertexNormals();
     const diaMesh = new THREE.Mesh(diaGeo, mat);
@@ -849,7 +885,11 @@ function buildOrgansAndZones() {
     g.add(diaMesh);
 
     organsGroup.add(g);
-    registerOrgan('diaphragm', g, [diaMesh], { baseEmissive: 0.10, baseOpacity: 0.32 });
+    registerOrgan('diaphragm', g, [diaMesh], {
+      baseEmissive: 0.10,
+      baseOpacity: 0.32,
+      renderOrder: -5,
+    });
   }
 
   // --------------------------------------------------------------------------
@@ -862,20 +902,17 @@ function buildOrgansAndZones() {
     const mat = makeOrganMaterial(anchor.color, { opacity: 0.68, emissiveIntensity: 0.14 });
     const meshes = [];
 
+    const tracheaPts = [
+      [0, 0.635, 0.028],
+      [0, 0.600, 0.028],
+      [0, 0.545, 0.024],
+      [0, 0.488, 0.015],
+    ];
+    const tracheaRadiusAt = (t) => sampleStops([0.013, 0.016, 0.011, 0.011], t);
+
     // 喉頭＋気管主幹
     const tracheaMesh = new THREE.Mesh(
-      createTaperedTubeGeometry(
-        [
-          [0, 0.635, 0.028],
-          [0, 0.600, 0.028],
-          [0, 0.545, 0.024],
-          [0, 0.488, 0.015],
-        ],
-        (t) => sampleStops([0.013, 0.016, 0.011, 0.011], t),
-        18,
-        14,
-        true
-      ),
+      createTaperedTubeGeometry(tracheaPts, tracheaRadiusAt, 18, 14, true),
       mat
     );
     g.add(tracheaMesh);
@@ -901,11 +938,20 @@ function buildOrgansAndZones() {
       meshes.push(bronchus);
     }
 
-    // 気管軟骨輪ヒント
-    for (let y = 0.505; y <= 0.585; y += 0.014) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0018, 6, 16), mat);
-      ring.position.set(0, y, 0.023);
-      ring.rotation.x = Math.PI / 2;
+    // 気管軟骨輪ヒント（気管カーブの位置と接線に整列）
+    const tracheaCurve = new THREE.CatmullRomCurve3(
+      tracheaPts.map((p) => new THREE.Vector3(p[0], p[1], p[2]))
+    );
+    const ringZAxis = new THREE.Vector3(0, 0, 1);
+    const ringCount = 7;
+    for (let i = 0; i < ringCount; i++) {
+      const t = THREE.MathUtils.lerp(0.28, 0.88, i / (ringCount - 1));
+      const pt = tracheaCurve.getPointAt(t);
+      const tangent = tracheaCurve.getTangentAt(t).normalize();
+      const radius = tracheaRadiusAt(t) + 0.0006;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.0017, 6, 16), mat);
+      ring.position.copy(pt);
+      ring.quaternion.setFromUnitVectors(ringZAxis, tangent);
       g.add(ring);
       meshes.push(ring);
     }
@@ -1348,6 +1394,7 @@ function buildOrgansAndZones() {
       baseOpacity: 0.25,
       luoEmissive: 0.85,
       belongEmissive: 2.1,
+      renderOrder: -2,
     });
   }
 
@@ -1725,7 +1772,7 @@ export class AnatomyScene {
       }
     }
 
-    // 3. カメラ補間アニメーション
+    // 3. カメラ補間アニメーション（ターゲット基準の球面軌道補間で正面⇔背面切替時の人体貫通を防止）
     if (this.cameraAnim) {
       this.cameraAnim.elapsed += dt;
       const rawT = Math.min(1, this.cameraAnim.elapsed / this.cameraAnim.duration);
@@ -1734,8 +1781,39 @@ export class AnatomyScene {
         ? 4 * rawT * rawT * rawT
         : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
 
-      this.camera.position.lerpVectors(this.cameraAnim.fromPos, this.cameraAnim.toPos, easeT);
-      this.controls.target.lerpVectors(this.cameraAnim.fromTarget, this.cameraAnim.toTarget, easeT);
+      const { fromPos, toPos, fromTarget, toTarget } = this.cameraAnim;
+      const currTarget = this.controls.target.lerpVectors(fromTarget, toTarget, easeT);
+
+      const fromOffset = fromPos.clone().sub(fromTarget);
+      const toOffset = toPos.clone().sub(toTarget);
+      const fromDist = fromOffset.length();
+      const toDist = toOffset.length();
+
+      if (fromDist > 1e-4 && toDist > 1e-4) {
+        const fromDir = fromOffset.divideScalar(fromDist);
+        const toDir = toOffset.divideScalar(toDist);
+        const dot = THREE.MathUtils.clamp(fromDir.dot(toDir), -1, 1);
+        const angle = Math.acos(dot);
+
+        let dir;
+        if (angle < 1e-4) {
+          dir = toDir;
+        } else {
+          const axis = new THREE.Vector3().crossVectors(fromDir, toDir);
+          if (axis.lengthSq() < 1e-6) {
+            // 180度反転時は水平側方へ迂回
+            axis.set(0, 1, 0);
+          } else {
+            axis.normalize();
+          }
+          dir = fromDir.clone().applyAxisAngle(axis, angle * easeT).normalize();
+        }
+        const currDist = THREE.MathUtils.lerp(fromDist, toDist, easeT);
+        this.camera.position.copy(currTarget).addScaledVector(dir, currDist);
+      } else {
+        this.camera.position.lerpVectors(fromPos, toPos, easeT);
+      }
+
       if (rawT >= 1) {
         this.cameraAnim = null;
       }
