@@ -345,9 +345,14 @@ export class FlowEngine {
     /** @type {Array<object>} */
     this.segmentVisuals = [];
     this.totalDuration = 1.0;
-    this.belongConnectorLine = null;
+    this.belongBeamGroup = null;
+    this.belongBeamOuterMat = null;
+    this.belongBeamCoreMat = null;
     this.belongCenterPulse = null;
     this.handoffPulseRing = null;
+    this._beamUp = new THREE.Vector3(0, 1, 0);
+    this._beamDir = new THREE.Vector3();
+    this._beamMid = new THREE.Vector3();
 
     // イベントリスナー（Task 4 UI 連携用）
     this._listeners = {
@@ -420,6 +425,7 @@ export class FlowEngine {
       toneMapped: false,
     });
     this.headMesh = new THREE.Mesh(headGeo, this.headMaterial);
+    this.headMesh.renderOrder = 8;
     this.particleGroup.add(this.headMesh);
 
     // 2. ヘッド周囲の加算グローハロ
@@ -435,6 +441,7 @@ export class FlowEngine {
       });
       this.haloSprite = new THREE.Sprite(this.haloMaterial);
       this.haloSprite.scale.set(0.085, 0.085, 1);
+      this.haloSprite.renderOrder = 8;
       this.particleGroup.add(this.haloSprite);
     } else {
       this.haloMaterial = null;
@@ -454,6 +461,7 @@ export class FlowEngine {
         toneMapped: false,
       });
       const mesh = new THREE.Mesh(trailGeo, mat);
+      mesh.renderOrder = 7;
       this.particleGroup.add(mesh);
       this.trailParticles.push({ mesh, mat, index: i });
     }
@@ -470,37 +478,53 @@ export class FlowEngine {
         depthWrite: false,
       });
       const mesh = new THREE.Mesh(luoGeo, mat);
+      mesh.renderOrder = 7;
       mesh.visible = false;
       this.particleGroup.add(mesh);
       this.luoOrbitParticles.push({ mesh, mat, phase: (i / LUO_ORBIT_PARTICLE_COUNT) * Math.PI * 2 });
     }
 
-    // 5. 「属する」時の臓器中心直接接続ライン＆中心脈動スフィア
-    const connGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(),
-      new THREE.Vector3(),
-    ]);
-    this.belongConnectorMat = new THREE.LineBasicMaterial({
+    // 5. 「属する」時の臓器中心直接接続 3D 発光ビーム＆中心脈動スフィア
+    this.belongBeamGroup = new THREE.Group();
+    this.belongBeamGroup.visible = false;
+
+    const beamOuterGeo = new THREE.CylinderGeometry(0.0052, 0.0032, 1, 10, 1, false);
+    this.belongBeamOuterMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(0xffffff),
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.58,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
     });
-    this.belongConnectorLine = new THREE.Line(connGeo, this.belongConnectorMat);
-    this.belongConnectorLine.visible = false;
-    this.particleGroup.add(this.belongConnectorLine);
+    const beamOuterMesh = new THREE.Mesh(beamOuterGeo, this.belongBeamOuterMat);
+    beamOuterMesh.renderOrder = 8;
+    this.belongBeamGroup.add(beamOuterMesh);
+
+    const beamCoreGeo = new THREE.CylinderGeometry(0.0022, 0.0014, 1, 8, 1, false);
+    this.belongBeamCoreMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xffffff),
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const beamCoreMesh = new THREE.Mesh(beamCoreGeo, this.belongBeamCoreMat);
+    beamCoreMesh.renderOrder = 8;
+    this.belongBeamGroup.add(beamCoreMesh);
+    this.particleGroup.add(this.belongBeamGroup);
 
     this.belongCoreMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(0xffffff),
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
     });
     this.belongCenterPulse = new THREE.Mesh(new THREE.SphereGeometry(0.015, 16, 12), this.belongCoreMat);
+    this.belongCenterPulse.renderOrder = 8;
     this.belongCenterPulse.visible = false;
     this.particleGroup.add(this.belongCenterPulse);
 
@@ -548,7 +572,8 @@ export class FlowEngine {
 
     this.segmentVisuals = [];
     const baseColor = new THREE.Color(meridian.hexColor || meridian.color);
-    const addedLabelPositions = [];
+    const addedAnchorPositions = [];
+    const addedSpritePositions = [];
 
     let accDuration = 0;
 
@@ -571,6 +596,8 @@ export class FlowEngine {
       if (seg.relation === 'luo') {
         // 「絡う」：細い破線＋小粒子＋淡い発光
         luoVisual = createDashedBeadGroup(curve, baseColor, 0.0022);
+        luoVisual.instanced.renderOrder = 6;
+        luoVisual.line.renderOrder = 6;
         segGroup.add(luoVisual.group);
       } else if (seg.relation === 'belong') {
         // 「属する」：太い実線Tube＋強いBloom発光
@@ -586,6 +613,7 @@ export class FlowEngine {
           toneMapped: false,
         });
         mainMesh = new THREE.Mesh(tubeGeo, mainMat);
+        mainMesh.renderOrder = 6;
         segGroup.add(mainMesh);
 
         // 内側の高輝度コアTube（Bloomを確実に発火）
@@ -599,6 +627,7 @@ export class FlowEngine {
           toneMapped: false,
         });
         glowTubeMesh = new THREE.Mesh(coreGeo, glowTubeMat);
+        glowTubeMesh.renderOrder = 7;
         segGroup.add(glowTubeMesh);
       } else {
         // 通常流注（本経 or 支脈）
@@ -617,6 +646,7 @@ export class FlowEngine {
           depthWrite: false,
         });
         mainMesh = new THREE.Mesh(tubeGeo, mainMat);
+        mainMesh.renderOrder = 6;
         segGroup.add(mainMesh);
       }
 
@@ -666,17 +696,35 @@ export class FlowEngine {
           marker.position.copy(apPos);
           this.labelsGroup.add(marker);
 
-          // 同一座標付近のラベル重複を回避
-          const tooClose = addedLabelPositions.some((p) => p.distanceTo(apPos) < 0.025);
+          // 同一座標付近のラベル重複を回避（背面経穴は -Z 外側、頭頂は +Y 上方へオフセット）
+          const tooClose = addedAnchorPositions.some((p) => p.distanceTo(apPos) < 0.022);
           let sprite = null;
           if (!tooClose) {
             sprite = createAcupointLabelSprite(ap.name, meridian.hexColor || meridian.color);
             if (sprite) {
-              // 身体中心から外側方向へ少しオフセットして視認性を確保
-              const sideOffsetX = apPos.x >= 0 ? 0.032 : -0.032;
-              sprite.position.set(apPos.x + sideOffsetX, apPos.y + 0.018, apPos.z + 0.022);
+              const sideOffsetX = Math.abs(apPos.x) < 0.015 ? 0.026 : (apPos.x >= 0 ? 0.034 : -0.034);
+              const isBack = apPos.z < -0.01;
+              const isCrown = apPos.y > 0.88;
+              const offsetY = isCrown ? 0.026 : 0.018;
+              const offsetZ = isCrown ? 0.008 : (isBack ? -0.026 : 0.024);
+
+              const labelPos = new THREE.Vector3(
+                apPos.x + sideOffsetX,
+                apPos.y + offsetY,
+                apPos.z + offsetZ
+              );
+              for (let attempt = 0; attempt < 4; attempt++) {
+                const collides = addedSpritePositions.some(
+                  (p) => Math.abs(p.x - labelPos.x) < 0.052 && Math.abs(p.y - labelPos.y) < 0.026 && Math.abs(p.z - labelPos.z) < 0.048
+                );
+                if (!collides) break;
+                labelPos.y += attempt % 2 === 0 ? 0.026 : -0.052;
+              }
+
+              sprite.position.copy(labelPos);
               this.labelsGroup.add(sprite);
-              addedLabelPositions.push(apPos.clone());
+              addedAnchorPositions.push(apPos.clone());
+              addedSpritePositions.push(labelPos);
             }
           }
           acupointNodes.push({ marker, markerMat, sprite });
@@ -730,7 +778,8 @@ export class FlowEngine {
       const fade = 1 - idx / TRAIL_PARTICLE_COUNT;
       tp.mat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.35 * fade));
     });
-    this.belongConnectorMat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.45).multiplyScalar(1.9));
+    this.belongBeamOuterMat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.32).multiplyScalar(1.8));
+    this.belongBeamCoreMat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.68).multiplyScalar(2.4));
     this.belongCoreMat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.65).multiplyScalar(2.2));
     this.handoffRingMat.color.copy(baseColor.clone().lerp(new THREE.Color(0xffffff), 0.4).multiplyScalar(1.8));
     for (const lp of this.luoOrbitParticles) {
@@ -972,6 +1021,20 @@ export class FlowEngine {
     return zones[idx];
   }
 
+  _resolveOrganCenter(organKey, refPoint) {
+    const anchor = organKey ? ORGAN_ANCHORS[organKey] : null;
+    if (!anchor) return null;
+    if (anchor.leftCenter && anchor.rightCenter) {
+      const leftPos = new THREE.Vector3(...anchor.leftCenter);
+      const rightPos = new THREE.Vector3(...anchor.rightCenter);
+      if (!refPoint) return leftPos;
+      return refPoint.distanceToSquared(leftPos) <= refPoint.distanceToSquared(rightPos)
+        ? leftPos
+        : rightPos;
+    }
+    return anchor.center ? new THREE.Vector3(...anchor.center) : null;
+  }
+
   // --------------------------------------------------------------------------
   // カメラ自動フォーカス
   // --------------------------------------------------------------------------
@@ -1161,20 +1224,21 @@ export class FlowEngine {
     // 「絡う」時は対象臓器・三焦エリアの外周を周回する小粒子を表示
     const activeOrganKey = this._getActiveOrganAnchorKey(vis.data, localT);
     const activeAnchor = activeOrganKey ? ORGAN_ANCHORS[activeOrganKey] : null;
-    if (isLuo && activeAnchor) {
-      const center = new THREE.Vector3(...(activeAnchor.center || [0, 0.2, 0]));
+    const resolvedCenter = activeOrganKey ? this._resolveOrganCenter(activeOrganKey, headPos) : null;
+    if (isLuo && activeAnchor && resolvedCenter) {
       const hasBounds = Array.isArray(activeAnchor.bounds) && activeAnchor.bounds.length === 3;
-      const rx = hasBounds ? activeAnchor.bounds[0] * 0.51 : (activeAnchor.radius || 0.05) * 1.06;
+      const pairedScale = activeAnchor.leftCenter && activeAnchor.rightCenter ? 0.86 : 1.06;
+      const rx = hasBounds ? activeAnchor.bounds[0] * 0.51 : (activeAnchor.radius || 0.05) * pairedScale;
       const ry = hasBounds ? activeAnchor.bounds[1] * 0.34 : (activeAnchor.radius || 0.05) * 0.58;
-      const rz = hasBounds ? activeAnchor.bounds[2] * 0.51 : (activeAnchor.radius || 0.05) * 1.06;
+      const rz = hasBounds ? activeAnchor.bounds[2] * 0.51 : (activeAnchor.radius || 0.05) * pairedScale;
       for (const lp of this.luoOrbitParticles) {
         lp.mesh.visible = true;
         const ang = elapsed * 1.8 + lp.phase;
         const elev = Math.sin(ang * 1.5 + lp.phase) * ry;
         lp.mesh.position.set(
-          center.x + Math.cos(ang) * rx,
-          center.y + elev,
-          center.z + Math.sin(ang) * rz
+          resolvedCenter.x + Math.cos(ang) * rx,
+          resolvedCenter.y + elev,
+          resolvedCenter.z + Math.sin(ang) * rz
         );
         lp.mat.opacity = 0.45 + 0.25 * Math.sin(elapsed * 4 + lp.phase);
       }
@@ -1184,26 +1248,28 @@ export class FlowEngine {
       }
     }
 
-    // 「属する」時は対象臓器の中心への直接接続ライン＋中心パルスを表示
-    if (isBelong && activeAnchor?.center) {
-      const organCenter = new THREE.Vector3(...activeAnchor.center);
+    // 「属する」時は対象臓器の中心への直接接続 3D 発光ビーム＋中心パルスを表示
+    if (isBelong && resolvedCenter) {
       this.belongCenterPulse.visible = true;
-      this.belongCenterPulse.position.copy(organCenter);
+      this.belongCenterPulse.position.copy(resolvedCenter);
       this.belongCenterPulse.scale.setScalar(0.85 + 0.35 * Math.sin(elapsed * 5.2));
 
-      const distToCenter = headPos.distanceTo(organCenter);
-      if (distToCenter > 0.008 && distToCenter < 0.35) {
-        const posAttr = this.belongConnectorLine.geometry.attributes.position;
-        posAttr.setXYZ(0, headPos.x, headPos.y, headPos.z);
-        posAttr.setXYZ(1, organCenter.x, organCenter.y, organCenter.z);
-        posAttr.needsUpdate = true;
-        this.belongConnectorLine.visible = true;
+      const distToCenter = headPos.distanceTo(resolvedCenter);
+      if (distToCenter > 0.008 && distToCenter < 0.45) {
+        this._beamDir.subVectors(resolvedCenter, headPos);
+        this._beamMid.copy(headPos).addScaledVector(this._beamDir, 0.5);
+        this._beamDir.normalize();
+        this.belongBeamGroup.position.copy(this._beamMid);
+        this.belongBeamGroup.quaternion.setFromUnitVectors(this._beamUp, this._beamDir);
+        const beamPulse = 0.88 + 0.22 * Math.sin(elapsed * 5.8);
+        this.belongBeamGroup.scale.set(beamPulse, distToCenter, beamPulse);
+        this.belongBeamGroup.visible = true;
       } else {
-        this.belongConnectorLine.visible = false;
+        this.belongBeamGroup.visible = false;
       }
     } else {
       this.belongCenterPulse.visible = false;
-      this.belongConnectorLine.visible = false;
+      this.belongBeamGroup.visible = false;
     }
 
     // 次経脈への接続終点バトンタッチリング
