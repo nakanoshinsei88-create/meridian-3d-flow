@@ -530,13 +530,15 @@ function buildHumanSilhouette(xrayMat) {
   group.add(spineMesh);
 
   const vertebraCount = 20;
+  const spineRingNormal = new THREE.Vector3(0, 0, 1);
   for (let i = 1; i < vertebraCount; i++) {
     const t = i / vertebraCount;
     const p = spineCurve.getPointAt(t);
+    const tangent = spineCurve.getTangentAt(t).normalize();
     const r = THREE.MathUtils.lerp(0.009, 0.014, t);
     const disc = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0014, 6, 14), spineMat);
     disc.position.copy(p);
-    disc.rotation.x = Math.PI / 2;
+    disc.quaternion.setFromUnitVectors(spineRingNormal, tangent);
     group.add(disc);
   }
 
@@ -596,6 +598,13 @@ function buildHumanSilhouette(xrayMat) {
     group.add(new THREE.Mesh(new THREE.TubeGeometry(pelvisCurve, 20, 0.0026, 6, false), spineMat));
   }
 
+  // 透過描画順を固定（臓腑より後ろ・骨格の後に半透明シルエットを描画）
+  group.traverse((obj) => {
+    if (obj.isMesh) {
+      obj.renderOrder = obj.material === spineMat ? 4 : 8;
+    }
+  });
+
   return { group, spineMat };
 }
 
@@ -632,6 +641,11 @@ function buildOrgansAndZones() {
     for (const m of meshes) {
       if (m.material && !materials.includes(m.material)) {
         materials.push(m.material);
+      }
+      if (typeof opts.renderOrder === 'number') {
+        m.renderOrder = opts.renderOrder;
+      } else {
+        m.renderOrder = m.material?.depthWrite === false ? 2 : 1;
       }
     }
     registry.set(id, {
@@ -816,6 +830,7 @@ function buildOrgansAndZones() {
       baseOpacity: 0.26,
       luoEmissive: 0.72,
       belongEmissive: 1.9,
+      renderOrder: 3,
     });
   }
 
@@ -833,15 +848,20 @@ function buildOrgansAndZones() {
       depthWrite: false,
     });
 
-    const diaGeo = new THREE.SphereGeometry(1, 32, 14, 0, Math.PI * 2, 0, Math.PI * 0.44);
+    const phiMax = Math.PI * 0.42;
+    const yRim = Math.cos(phiMax);
+    const diaGeo = new THREE.SphereGeometry(1, 32, 14, 0, Math.PI * 2, 0, phiMax);
     const pos = diaGeo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const y = pos.getY(i);
       const z = pos.getZ(i);
-      // 右側（x<0, 肝臓上）をわずかに高く、中央腱を少し窪ませる
-      const domeBoost = (x < 0 ? 0.012 : 0.005) * Math.sin(Math.abs(x) * Math.PI);
-      pos.setXYZ(i, x * 0.136, (y - 0.82) * 0.18 + domeBoost, z * 0.092);
+      // 0(肋骨弓付着縁)〜1(横隔膜頂)に正規化し、肝・胃・脾の上縁を跨ぐドームに造形
+      const h = THREE.MathUtils.clamp((y - yRim) / (1.0 - yRim), 0, 1);
+      const domeBoost = (x < 0 ? 0.012 : 0.004) * Math.sin(Math.min(1, Math.abs(x)) * Math.PI);
+      const centralDip = -0.006 * Math.exp(-x * x * 10);
+      const offsetY = -0.030 + h * 0.050 + (domeBoost + centralDip) * h;
+      pos.setXYZ(i, x * 0.136, offsetY, z * 0.092);
     }
     diaGeo.computeVertexNormals();
     const diaMesh = new THREE.Mesh(diaGeo, mat);
@@ -849,7 +869,7 @@ function buildOrgansAndZones() {
     g.add(diaMesh);
 
     organsGroup.add(g);
-    registerOrgan('diaphragm', g, [diaMesh], { baseEmissive: 0.10, baseOpacity: 0.32 });
+    registerOrgan('diaphragm', g, [diaMesh], { baseEmissive: 0.10, baseOpacity: 0.32, renderOrder: 2 });
   }
 
   // --------------------------------------------------------------------------
@@ -862,16 +882,25 @@ function buildOrgansAndZones() {
     const mat = makeOrganMaterial(anchor.color, { opacity: 0.68, emissiveIntensity: 0.14 });
     const meshes = [];
 
+    const tracheaPts = [
+      [0, 0.635, 0.028],
+      [0, 0.600, 0.028],
+      [0, 0.545, 0.024],
+      [0, 0.488, 0.015],
+    ];
+    const tracheaRadii = [0.013, 0.016, 0.011, 0.011];
+    const tracheaCurve = new THREE.CatmullRomCurve3(
+      tracheaPts.map((p) => new THREE.Vector3(...p)),
+      false,
+      'catmullrom',
+      0.5
+    );
+
     // 喉頭＋気管主幹
     const tracheaMesh = new THREE.Mesh(
       createTaperedTubeGeometry(
-        [
-          [0, 0.635, 0.028],
-          [0, 0.600, 0.028],
-          [0, 0.545, 0.024],
-          [0, 0.488, 0.015],
-        ],
-        (t) => sampleStops([0.013, 0.016, 0.011, 0.011], t),
+        tracheaPts,
+        (t) => sampleStops(tracheaRadii, t),
         18,
         14,
         true
@@ -901,11 +930,16 @@ function buildOrgansAndZones() {
       meshes.push(bronchus);
     }
 
-    // 気管軟骨輪ヒント
-    for (let y = 0.505; y <= 0.585; y += 0.014) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0018, 6, 16), mat);
-      ring.position.set(0, y, 0.023);
-      ring.rotation.x = Math.PI / 2;
+    // 気管軟骨輪ヒント（気管中心曲線と接線に沿って整列）
+    const tracheaRingNormal = new THREE.Vector3(0, 0, 1);
+    for (let i = 0; i < 7; i++) {
+      const t = 0.28 + (i / 6) * 0.60;
+      const center = tracheaCurve.getPointAt(t);
+      const tangent = tracheaCurve.getTangentAt(t).normalize();
+      const ringRadius = sampleStops(tracheaRadii, t) + 0.001;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(ringRadius, 0.0016, 6, 16), mat);
+      ring.position.copy(center);
+      ring.quaternion.setFromUnitVectors(tracheaRingNormal, tangent);
       g.add(ring);
       meshes.push(ring);
     }
@@ -926,8 +960,8 @@ function buildOrgansAndZones() {
       new THREE.Vector3(0, 0.635, 0.006),
       new THREE.Vector3(0, 0.530, -0.006),
       new THREE.Vector3(0.002, 0.430, -0.010),
-      new THREE.Vector3(0.010, 0.340, 0.005),
-      new THREE.Vector3(0.018, 0.300, 0.025), // 胃噴門部
+      new THREE.Vector3(0.010, 0.340, 0.004),
+      new THREE.Vector3(0.018, 0.295, 0.020), // 胃噴門部
     ]);
     const esoMesh = new THREE.Mesh(new THREE.TubeGeometry(esoCurve, 28, 0.0082, 12, false), mat);
     g.add(esoMesh);
@@ -948,13 +982,13 @@ function buildOrgansAndZones() {
     const stomachMesh = new THREE.Mesh(
       createTaperedTubeGeometry(
         [
-          [0.018, 0.300, 0.025], // 噴門
-          [0.056, 0.296, 0.026], // 胃底部
-          [0.068, 0.262, 0.038], // 胃体部大弯
-          [0.042, 0.228, 0.042], // 幽門前庭部
-          [0.004, 0.232, 0.032], // 幽門
+          [0.018, 0.295, 0.020], // 噴門
+          [0.056, 0.290, 0.022], // 胃底部
+          [0.068, 0.258, 0.034], // 胃体部大弯
+          [0.042, 0.228, 0.038], // 幽門前庭部
+          [0.004, 0.232, 0.030], // 幽門
         ],
-        (t) => sampleStops([[0.013, 0.012], [0.026, 0.022], [0.032, 0.026], [0.022, 0.019], [0.011, 0.011]], t),
+        (t) => sampleStops([[0.012, 0.011], [0.024, 0.021], [0.030, 0.024], [0.021, 0.018], [0.011, 0.010]], t),
         26,
         16,
         true
@@ -979,11 +1013,11 @@ function buildOrgansAndZones() {
     const spleenMesh = new THREE.Mesh(
       createTaperedTubeGeometry(
         [
-          [0.095, 0.285, -0.022],
-          [0.108, 0.260, -0.010],
-          [0.098, 0.234, 0.004],
+          [0.095, 0.280, -0.022],
+          [0.106, 0.256, -0.010],
+          [0.098, 0.232, 0.004],
         ],
-        (t) => sampleStops([[0.012, 0.014], [0.020, 0.026], [0.012, 0.014]], t),
+        (t) => sampleStops([[0.011, 0.013], [0.019, 0.024], [0.011, 0.013]], t),
         14,
         12,
         true
@@ -1005,16 +1039,16 @@ function buildOrgansAndZones() {
     g.name = 'organ-liver';
     const mat = makeOrganMaterial(anchor.color, { opacity: 0.72, emissiveIntensity: 0.14 });
 
-    // 右葉中心(-X)から正中を越えて左葉(+X)へ楔形に伸びる
+    // 右葉中心(-X)から正中を越えて左葉(+X、胃前面)へ楔形に伸びる
     const liverMesh = new THREE.Mesh(
       createTaperedTubeGeometry(
         [
           [-0.096, 0.258, 0.018],
-          [-0.068, 0.285, 0.030],
-          [-0.025, 0.298, 0.038],
-          [0.024, 0.298, 0.040],
+          [-0.068, 0.284, 0.030],
+          [-0.025, 0.296, 0.040],
+          [0.022, 0.292, 0.045],
         ],
-        (t) => sampleStops([[0.028, 0.032], [0.042, 0.046], [0.032, 0.036], [0.014, 0.018]], t),
+        (t) => sampleStops([[0.027, 0.030], [0.040, 0.044], [0.030, 0.034], [0.013, 0.016]], t),
         22,
         16,
         true
@@ -1348,7 +1382,9 @@ function buildOrgansAndZones() {
       baseOpacity: 0.25,
       luoEmissive: 0.85,
       belongEmissive: 2.1,
+      renderOrder: 6,
     });
+    cylMesh.renderOrder = 5;
   }
 
   return { organsGroup, sanjiaoGroup, registry };
@@ -1638,11 +1674,19 @@ export class AnatomyScene {
       return;
     }
 
+    const fromOffset = this.camera.position.clone().sub(this.controls.target);
+    const toOffset = toPos.clone().sub(toTarget);
+    if (fromOffset.lengthSq() < 1e-6) fromOffset.set(0, 0, 1);
+    if (toOffset.lengthSq() < 1e-6) toOffset.set(0, 0, 1);
+
+    const fromSpherical = new THREE.Spherical().setFromVector3(fromOffset);
+    const toSpherical = new THREE.Spherical().setFromVector3(toOffset);
+
     this.cameraAnim = {
-      fromPos: this.camera.position.clone(),
-      toPos,
       fromTarget: this.controls.target.clone(),
       toTarget,
+      fromSpherical,
+      toSpherical,
       elapsed: 0,
       duration: 0.85,
     };
@@ -1725,7 +1769,7 @@ export class AnatomyScene {
       }
     }
 
-    // 3. カメラ補間アニメーション
+    // 3. カメラ補間アニメーション（球面軌道補間で人体貫通を防止）
     if (this.cameraAnim) {
       this.cameraAnim.elapsed += dt;
       const rawT = Math.min(1, this.cameraAnim.elapsed / this.cameraAnim.duration);
@@ -1734,8 +1778,21 @@ export class AnatomyScene {
         ? 4 * rawT * rawT * rawT
         : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
 
-      this.camera.position.lerpVectors(this.cameraAnim.fromPos, this.cameraAnim.toPos, easeT);
       this.controls.target.lerpVectors(this.cameraAnim.fromTarget, this.cameraAnim.toTarget, easeT);
+
+      const { fromSpherical, toSpherical } = this.cameraAnim;
+      let deltaTheta = toSpherical.theta - fromSpherical.theta;
+      while (deltaTheta > Math.PI) deltaTheta -= Math.PI * 2;
+      while (deltaTheta < -Math.PI) deltaTheta += Math.PI * 2;
+
+      const interpSpherical = new THREE.Spherical(
+        Math.max(this.controls.minDistance, THREE.MathUtils.lerp(fromSpherical.radius, toSpherical.radius, easeT)),
+        THREE.MathUtils.clamp(THREE.MathUtils.lerp(fromSpherical.phi, toSpherical.phi, easeT), 0.1, Math.PI - 0.1),
+        fromSpherical.theta + deltaTheta * easeT
+      );
+      const offset = new THREE.Vector3().setFromSpherical(interpSpherical);
+      this.camera.position.copy(this.controls.target).add(offset);
+
       if (rawT >= 1) {
         this.cameraAnim = null;
       }
