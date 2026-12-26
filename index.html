@@ -848,18 +848,32 @@
       }
 
       .left-panel .panel-section {
-        padding: 9px 12px;
+        padding: 8px 11px;
         flex-shrink: 0;
+      }
+
+      .left-panel .panel-heading {
+        margin-bottom: 6px;
       }
 
       .meridian-list-wrap {
         flex: 0 0 auto;
-        min-height: 196px;
-        max-height: 44dvh;
+        min-height: 126px;
+        max-height: 29dvh;
+        padding: 6px;
+      }
+
+      .meridian-item {
+        padding: 5px 8px;
+      }
+
+      .preset-btn {
+        padding: 3px 7px;
+        font-size: 11px;
       }
 
       .right-panel .detail-header {
-        padding: 10px 12px;
+        padding: 9px 12px;
         gap: 5px;
       }
 
@@ -868,8 +882,14 @@
       }
 
       .detail-body {
-        padding: 10px 12px;
+        padding: 9px 12px;
         gap: 10px;
+      }
+
+      .textbook-box {
+        padding: 8px 10px;
+        font-size: 12.5px;
+        line-height: 1.6;
       }
     }
 
@@ -915,8 +935,8 @@
 
       .left-panel .meridian-list-wrap {
         flex: 0 0 auto;
-        min-height: 192px;
-        max-height: 42dvh;
+        min-height: 120px;
+        max-height: 36dvh;
       }
 
       .left-panel.is-open {
@@ -951,6 +971,23 @@
 
       .dock-controls {
         flex: 1;
+      }
+    }
+
+    /* 横向きスマートフォンなど極低画面高モバイル向け */
+    @media (max-width: 820px) and (max-height: 520px) {
+      .side-panel {
+        bottom: 84px;
+      }
+
+      .left-panel .meridian-list-wrap {
+        min-height: 96px;
+        max-height: 28dvh;
+      }
+
+      .playback-dock {
+        padding: 6px 10px;
+        gap: 5px;
       }
     }
 
