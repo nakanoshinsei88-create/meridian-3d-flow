@@ -729,55 +729,422 @@ function buildOrgansAndZones() {
   }
 
   // --------------------------------------------------------------------------
-  // 2. 心・心系：心臓と大動脈 (heart)
+  // 2. 心・心系：心臓・心耳・冠動脈・大動脈弓（3分枝）・肺動脈幹・大静脈 (heart)
   // --------------------------------------------------------------------------
   {
     const anchor = ORGAN_ANCHORS.heart;
     const g = new THREE.Group();
     g.name = 'organ-heart';
-    const heartMat = makeOrganMaterial(anchor.color, { opacity: 0.84, emissiveIntensity: 0.18 });
-    const aortaMat = makeOrganMaterial(0xf43f5e, { opacity: 0.78, emissiveIntensity: 0.16 });
 
-    // 心室〜心房（心尖は左前下向き）
-    const heartBody = new THREE.Mesh(
-      createTaperedTubeGeometry(
-        [
-          [0.012, 0.458, 0.024],
-          [0.025, 0.432, 0.036],
-          [0.044, 0.402, 0.048],
-        ],
-        (t) => sampleStops([[0.028, 0.026], [0.036, 0.034], [0.014, 0.014]], t),
-        16,
-        16,
-        true
-      ),
-      heartMat
+    const tagMat = (mat, emissiveScale, opacityScale) => {
+      mat.userData.emissiveScale = emissiveScale;
+      mat.userData.opacityScale = opacityScale;
+      return mat;
+    };
+
+    const heartMat = tagMat(
+      makeOrganMaterial(0xd93855, { opacity: 0.86, emissiveIntensity: 0.14, roughness: 0.34, metalness: 0.06 }),
+      0.92,
+      1.0
     );
+    heartMat.emissive.setHex(0xb8223d);
+
+    const auricleMat = tagMat(
+      makeOrganMaterial(0xbe2d4c, { opacity: 0.82, emissiveIntensity: 0.12, roughness: 0.40, metalness: 0.05 }),
+      0.84,
+      0.96
+    );
+    auricleMat.emissive.setHex(0x991b35);
+
+    const aortaMat = tagMat(
+      makeOrganMaterial(0xf43f5e, { opacity: 0.80, emissiveIntensity: 0.16, roughness: 0.28, metalness: 0.08 }),
+      1.12,
+      0.95
+    );
+    aortaMat.emissive.setHex(0xe11d48);
+
+    const coronaryMat = tagMat(
+      makeOrganMaterial(0xfda4af, { opacity: 0.88, emissiveIntensity: 0.20, roughness: 0.24, metalness: 0.06 }),
+      1.28,
+      1.0
+    );
+    coronaryMat.emissive.setHex(0xfb7185);
+
+    const pulmMat = tagMat(
+      makeOrganMaterial(0x6488b8, { opacity: 0.72, emissiveIntensity: 0.10, roughness: 0.36, metalness: 0.06 }),
+      0.72,
+      0.85
+    );
+    pulmMat.emissive.setHex(0x3b669e);
+
+    const venaCavaMat = tagMat(
+      makeOrganMaterial(0x4b74a8, { opacity: 0.66, emissiveIntensity: 0.08, roughness: 0.40, metalness: 0.05 }),
+      0.58,
+      0.78
+    );
+    venaCavaMat.emissive.setHex(0x2f5484);
+
+    // 心室の斜軸基底（右系座標系: det(uLeft, -uDown, uFwd) = +1）
+    const anchorCenter = new THREE.Vector3(...anchor.center);
+    const baseCenter = anchorCenter.clone().add(new THREE.Vector3(-0.011, 0.022, -0.007));
+    const apexPoint = anchorCenter.clone().add(new THREE.Vector3(0.019, -0.032, 0.011));
+    const axisVec = new THREE.Vector3().subVectors(apexPoint, baseCenter);
+    const axisLen = axisVec.length();
+    const uDown = axisVec.clone().normalize();
+    const refFwd = new THREE.Vector3(0.10, 0.24, 1.0);
+    const uFwd = refFwd.clone().addScaledVector(uDown, -refFwd.dot(uDown)).normalize();
+    const uLeft = new THREE.Vector3().crossVectors(uFwd, uDown).normalize();
+
+    const sulcusThetaAt = (t) => Math.PI * 0.42 - 0.34 * t;
+    const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+    const evalVentriclePoint = (t, theta, outOffset = 0) => {
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+      const env = Math.pow(Math.max(0, Math.sin(Math.pow(t, 0.62) * Math.PI)), 0.85);
+      const rLat = 0.030 * env;
+      const rAP = 0.023 * env;
+
+      const apScale = sinT < 0 ? 0.78 : 1.04;
+      const lvBulge = 1.0 + 0.10 * Math.max(0, cosT) * Math.sin(t * Math.PI);
+      const rvConus = 0.11 * Math.exp(-Math.pow((t - 0.22) / 0.16, 2)) * Math.max(0, -cosT * 0.55 + sinT * 0.85);
+      const dAng = wrapAngle(theta - sulcusThetaAt(t));
+      const sulcus = sinT > 0.1
+        ? 0.11 * Math.exp(-Math.pow(dAng / 0.14, 2)) * Math.sin(Math.min(1, t / 0.92) * Math.PI)
+        : 0;
+      const radialMod = Math.max(0.55, lvBulge + rvConus - sulcus);
+
+      const radialDir = new THREE.Vector3()
+        .addScaledVector(uLeft, cosT)
+        .addScaledVector(uFwd, sinT);
+      const radialLen = radialDir.length();
+      if (radialLen > 1e-6) radialDir.divideScalar(radialLen);
+
+      const p = baseCenter.clone().addScaledVector(uDown, t * axisLen);
+      p.addScaledVector(uLeft, cosT * rLat * radialMod);
+      p.addScaledVector(uFwd, sinT * rAP * apScale * radialMod);
+      if (outOffset !== 0) {
+        p.addScaledVector(radialDir, outOffset);
+      }
+      return p;
+    };
+
+    // 左右心室（前室間溝・横隔面扁平化・左室膨隆を彫刻したカスタムジオメトリ）
+    const latSegs = 26;
+    const lonSegs = 36;
+    const vPositions = [];
+    const vUvs = [];
+    const vIndices = [];
+    const vCols = lonSegs + 1;
+
+    for (let r = 0; r <= latSegs; r++) {
+      const phi = (r / latSegs) * Math.PI;
+      const t = (1 - Math.cos(phi)) * 0.5;
+      for (let s = 0; s <= lonSegs; s++) {
+        const u = s / lonSegs;
+        const theta = u * Math.PI * 2;
+        const pt = evalVentriclePoint(t, theta, 0);
+        vPositions.push(pt.x, pt.y, pt.z);
+        vUvs.push(u, t);
+      }
+    }
+    for (let r = 0; r < latSegs; r++) {
+      for (let s = 0; s < lonSegs; s++) {
+        const a = r * vCols + s;
+        const b = (r + 1) * vCols + s;
+        const c = (r + 1) * vCols + (s + 1);
+        const d = r * vCols + (s + 1);
+        vIndices.push(a, d, b);
+        vIndices.push(b, d, c);
+      }
+    }
+    const ventricleGeo = new THREE.BufferGeometry();
+    ventricleGeo.setAttribute('position', new THREE.Float32BufferAttribute(vPositions, 3));
+    ventricleGeo.setAttribute('uv', new THREE.Float32BufferAttribute(vUvs, 2));
+    ventricleGeo.setIndex(vIndices);
+    ventricleGeo.computeVertexNormals();
+
+    const heartBody = new THREE.Mesh(ventricleGeo, heartMat);
+    heartBody.name = 'heart-ventricles';
     g.add(heartBody);
 
-    // 上行大動脈 → 大動脈弓 → 胸腹部下行大動脈（心系）
-    const aortaCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.016, 0.452, 0.032),
-      new THREE.Vector3(0.010, 0.498, 0.022),
-      new THREE.Vector3(0.002, 0.512, 0.004),
-      new THREE.Vector3(-0.008, 0.486, -0.018),
-      new THREE.Vector3(-0.008, 0.360, -0.028),
-      new THREE.Vector3(-0.004, 0.140, -0.022),
-    ]);
-    const aortaMesh = new THREE.Mesh(new THREE.TubeGeometry(aortaCurve, 40, 0.0095, 12, false), aortaMat);
+    // 右心房・右心耳（大動脈基部の右前面を包む耳状構造）
+    const rightAtrium = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [-0.011, 0.458, 0.022],
+          [-0.010, 0.440, 0.025],
+          [-0.008, 0.422, 0.022],
+        ],
+        (t) => sampleStops([[0.014, 0.013], [0.019, 0.018], [0.014, 0.013]], t),
+        12,
+        14,
+        true
+      ),
+      auricleMat
+    );
+    rightAtrium.name = 'heart-right-atrium';
+    g.add(rightAtrium);
+
+    const rightAuricle = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [-0.012, 0.454, 0.032],
+          [-0.004, 0.463, 0.044],
+          [0.006, 0.461, 0.047],
+        ],
+        (t) => sampleStops([[0.010, 0.007], [0.009, 0.006], [0.004, 0.003]], t),
+        12,
+        10,
+        true
+      ),
+      auricleMat
+    );
+    rightAuricle.name = 'heart-right-auricle';
+    g.add(rightAuricle);
+
+    // 左心房・左心耳（肺動脈幹の左側縁に回り込む鉤状構造）
+    const leftAtrium = new THREE.Mesh(new THREE.SphereGeometry(0.017, 16, 12), auricleMat);
+    leftAtrium.scale.set(1.12, 0.88, 0.82);
+    leftAtrium.position.set(0.018, 0.457, 0.011);
+    leftAtrium.name = 'heart-left-atrium';
+    g.add(leftAtrium);
+
+    const leftAuricle = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [0.030, 0.461, 0.021],
+          [0.038, 0.462, 0.035],
+          [0.034, 0.455, 0.046],
+        ],
+        (t) => sampleStops([[0.0085, 0.0065], [0.0075, 0.0055], [0.0038, 0.0030]], t),
+        12,
+        10,
+        true
+      ),
+      auricleMat
+    );
+    leftAuricle.name = 'heart-left-auricle';
+    g.add(leftAuricle);
+
+    // 上行大動脈 → 気管左側を後方へ弓状に回る大動脈弓 → 胸腹部下行大動脈（心系）
+    const aortaMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [0.012, 0.452, 0.030],
+          [0.012, 0.488, 0.026],
+          [0.021, 0.512, 0.006],
+          [0.019, 0.496, -0.016],
+          [0.014, 0.456, -0.026],
+          [0.007, 0.360, -0.028],
+          [0.002, 0.140, -0.024],
+        ],
+        (t) => sampleStops([0.0108, 0.0098, 0.0096, 0.0092, 0.0088, 0.0084, 0.0076], t),
+        44,
+        12,
+        true
+      ),
+      aortaMat
+    );
+    aortaMesh.name = 'heart-aorta';
     g.add(aortaMesh);
 
-    // 頸動脈分岐ヒント（頭頸部への脈管連絡）
-    const carotidCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.006, 0.508, 0.010),
-      new THREE.Vector3(0.016, 0.575, 0.015),
-      new THREE.Vector3(0.022, 0.650, 0.018),
-    ]);
-    const carotidMesh = new THREE.Mesh(new THREE.TubeGeometry(carotidCurve, 16, 0.0042, 8, false), aortaMat);
-    g.add(carotidMesh);
+    // 大動脈弓3分枝（腕頭動脈＋右総頸/右鎖骨下・左総頸動脈・左鎖骨下動脈）
+    const archBranchDefs = [
+      {
+        name: 'heart-brachiocephalic-trunk',
+        pts: [[0.016, 0.502, 0.022], [0.000, 0.522, 0.036], [-0.015, 0.542, 0.026]],
+        r: [0.0048, 0.0042],
+      },
+      {
+        name: 'heart-right-common-carotid',
+        pts: [[-0.015, 0.542, 0.026], [-0.018, 0.588, 0.022], [-0.020, 0.635, 0.020]],
+        r: [0.0036, 0.0030],
+      },
+      {
+        name: 'heart-right-subclavian',
+        pts: [[-0.015, 0.542, 0.026], [-0.034, 0.548, 0.018], [-0.056, 0.544, 0.012]],
+        r: [0.0034, 0.0028],
+      },
+      {
+        name: 'heart-left-common-carotid',
+        pts: [[0.020, 0.511, 0.010], [0.020, 0.578, 0.016], [0.022, 0.650, 0.018]],
+        r: [0.0040, 0.0032],
+      },
+      {
+        name: 'heart-left-subclavian',
+        pts: [[0.021, 0.507, -0.003], [0.033, 0.546, 0.003], [0.054, 0.544, 0.008]],
+        r: [0.0036, 0.0029],
+      },
+    ];
+    const branchMeshes = [];
+    for (const def of archBranchDefs) {
+      const m = new THREE.Mesh(
+        createTaperedTubeGeometry(def.pts, (t) => THREE.MathUtils.lerp(def.r[0], def.r[1], t), 14, 8, true),
+        aortaMat
+      );
+      m.name = def.name;
+      g.add(m);
+      branchMeshes.push(m);
+    }
 
+    // 肺動脈幹＋左右肺動脈分岐
+    const pulmTrunk = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [0.008, 0.454, 0.046],
+          [0.016, 0.474, 0.038],
+          [0.022, 0.484, 0.024],
+        ],
+        (t) => sampleStops([0.0086, 0.0080, 0.0074], t),
+        14,
+        10,
+        true
+      ),
+      pulmMat
+    );
+    pulmTrunk.name = 'heart-pulmonary-trunk';
+    g.add(pulmTrunk);
+
+    const leftPulmArt = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [0.022, 0.484, 0.024],
+          [0.042, 0.482, 0.019],
+          [0.060, 0.478, 0.015],
+        ],
+        (t) => THREE.MathUtils.lerp(0.0060, 0.0046, t),
+        10,
+        8,
+        true
+      ),
+      pulmMat
+    );
+    leftPulmArt.name = 'heart-left-pulmonary-artery';
+    g.add(leftPulmArt);
+
+    const rightPulmArt = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [0.022, 0.484, 0.024],
+          [-0.008, 0.480, 0.013],
+          [-0.046, 0.476, 0.012],
+        ],
+        (t) => THREE.MathUtils.lerp(0.0062, 0.0048, t),
+        12,
+        8,
+        true
+      ),
+      pulmMat
+    );
+    rightPulmArt.name = 'heart-right-pulmonary-artery';
+    g.add(rightPulmArt);
+
+    // 上大静脈（SVC）・下大静脈（IVC）
+    const svcMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [-0.018, 0.530, 0.018],
+          [-0.015, 0.488, 0.022],
+          [-0.010, 0.456, 0.024],
+        ],
+        (t) => THREE.MathUtils.lerp(0.0066, 0.0076, t),
+        14,
+        10,
+        true
+      ),
+      venaCavaMat
+    );
+    svcMesh.name = 'heart-svc';
+    g.add(svcMesh);
+
+    const ivcMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [-0.010, 0.422, 0.016],
+          [-0.015, 0.378, 0.006],
+          [-0.017, 0.338, -0.002],
+        ],
+        (t) => THREE.MathUtils.lerp(0.0078, 0.0070, t),
+        12,
+        10,
+        true
+      ),
+      venaCavaMat
+    );
+    ivcMesh.name = 'heart-ivc';
+    g.add(ivcMesh);
+
+    // 冠動脈ライン（前室間枝 LAD・左回旋枝 LCx・右冠動脈 RCA）— 心室表面へ密着配置
+    const ladPts = [];
+    for (let i = 0; i <= 10; i++) {
+      const t = THREE.MathUtils.lerp(0.11, 0.89, i / 10);
+      const p = evalVentriclePoint(t, sulcusThetaAt(t), 0.0014);
+      ladPts.push([p.x, p.y, p.z]);
+    }
+    const ladMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(ladPts, (t) => THREE.MathUtils.lerp(0.00155, 0.00095, t), 22, 7, true),
+      coronaryMat
+    );
+    ladMesh.name = 'heart-coronary-lad';
+    g.add(ladMesh);
+
+    const lcxPts = [];
+    for (let i = 0; i <= 8; i++) {
+      const frac = i / 8;
+      const t = THREE.MathUtils.lerp(0.12, 0.24, frac);
+      const th = THREE.MathUtils.lerp(sulcusThetaAt(0.12), -0.35, frac);
+      const p = evalVentriclePoint(t, th, 0.0014);
+      lcxPts.push([p.x, p.y, p.z]);
+    }
+    const lcxMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(lcxPts, (t) => THREE.MathUtils.lerp(0.00135, 0.00090, t), 16, 7, true),
+      coronaryMat
+    );
+    lcxMesh.name = 'heart-coronary-lcx';
+    g.add(lcxMesh);
+
+    const rcaPts = [];
+    for (let i = 0; i <= 9; i++) {
+      const frac = i / 9;
+      const t = THREE.MathUtils.lerp(0.14, 0.56, frac);
+      const th = THREE.MathUtils.lerp(Math.PI * 0.64, Math.PI * 1.18, frac);
+      const p = evalVentriclePoint(t, th, 0.0014);
+      rcaPts.push([p.x, p.y, p.z]);
+    }
+    const rcaMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(rcaPts, (t) => THREE.MathUtils.lerp(0.00145, 0.00095, t), 18, 7, true),
+      coronaryMat
+    );
+    rcaMesh.name = 'heart-coronary-rca';
+    g.add(rcaMesh);
+
+    const heartMeshes = [
+      heartBody,
+      rightAtrium,
+      rightAuricle,
+      leftAtrium,
+      leftAuricle,
+      aortaMesh,
+      ...branchMeshes,
+      pulmTrunk,
+      leftPulmArt,
+      rightPulmArt,
+      svcMesh,
+      ivcMesh,
+      ladMesh,
+      lcxMesh,
+      rcaMesh,
+    ];
     organsGroup.add(g);
-    registerOrgan('heart', g, [heartBody, aortaMesh, carotidMesh], { baseEmissive: 0.18, baseOpacity: 0.82 });
+    registerOrgan('heart', g, heartMeshes, {
+      baseEmissive: 0.14,
+      baseOpacity: 0.84,
+      maxOpacity: 0.96,
+      passEmissive: 0.24,
+      luoEmissive: 0.44,
+      belongEmissive: 1.08,
+    });
   }
 
   // --------------------------------------------------------------------------
@@ -1712,14 +2079,20 @@ export class AnatomyScene {
       }
 
       for (const mat of entry.materials) {
+        const emissiveScale = mat.userData?.emissiveScale ?? 1.0;
+        const opacityScale = mat.userData?.opacityScale ?? 1.0;
         if (typeof mat.emissiveIntensity === 'number') {
-          mat.emissiveIntensity = THREE.MathUtils.lerp(mat.emissiveIntensity, targetEmissive, Math.min(1, dt * 8));
+          mat.emissiveIntensity = THREE.MathUtils.lerp(
+            mat.emissiveIntensity,
+            targetEmissive * emissiveScale,
+            Math.min(1, dt * 8)
+          );
         }
         if (typeof mat.opacity === 'number') {
           const isShell = entry.id.startsWith('sanjiao_') && mat === entry.meshes[0]?.material;
           const desiredOp = isShell
             ? (entry.targetMode === 'none' ? 0.05 : entry.targetMode === 'belong' ? 0.18 : 0.11)
-            : targetOpacity;
+            : Math.min(entry.maxOpacity, targetOpacity * opacityScale);
           mat.opacity = THREE.MathUtils.lerp(mat.opacity, desiredOp, Math.min(1, dt * 8));
         }
       }
