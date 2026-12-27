@@ -937,34 +937,394 @@ function buildOrgansAndZones() {
   }
 
   // --------------------------------------------------------------------------
-  // 7. 胃 (stomach)
+  // 7. 胃 (stomach) — 二重曲率ロフトによるJ字造形・噴門/幽門・十二指腸・粘膜ヒダ・胃壁血管
   // --------------------------------------------------------------------------
   {
     const anchor = ORGAN_ANCHORS.stomach;
     const g = new THREE.Group();
     g.name = 'organ-stomach';
-    const mat = makeOrganMaterial(anchor.color, { opacity: 0.76, emissiveIntensity: 0.15 });
 
-    const stomachMesh = new THREE.Mesh(
-      createTaperedTubeGeometry(
-        [
-          [0.018, 0.300, 0.025], // 噴門
-          [0.056, 0.296, 0.026], // 胃底部
-          [0.068, 0.262, 0.038], // 胃体部大弯
-          [0.042, 0.228, 0.042], // 幽門前庭部
-          [0.004, 0.232, 0.032], // 幽門
-        ],
-        (t) => sampleStops([[0.013, 0.012], [0.026, 0.022], [0.032, 0.026], [0.022, 0.019], [0.011, 0.011]], t),
-        26,
-        16,
-        true
-      ),
-      mat
+    // 胃壁（半透明・内部粘膜ヒダと「属する」中心接続ラインを柔らかく透過表示）
+    const wallMat = makeOrganMaterial(anchor.color, {
+      opacity: 0.56,
+      emissiveIntensity: 0.14,
+      roughness: 0.38,
+      metalness: 0.06,
+      depthWrite: false,
+      side: THREE.FrontSide,
+    });
+    wallMat.userData = { emissiveScale: 1.0, opacityScale: 1.0 };
+
+    // 噴門・幽門括約筋・十二指腸（輪郭を明瞭にするやや不透明なアンバー系）
+    const detailMat = makeOrganMaterial(0xf59e0b, {
+      opacity: 0.72,
+      emissiveIntensity: 0.14,
+      roughness: 0.42,
+      metalness: 0.06,
+      depthWrite: true,
+    });
+    detailMat.userData = { emissiveScale: 0.85, opacityScale: 1.18 };
+
+    // 胃壁血管アーチ（左・右胃動脈／左・右胃大網動脈・前壁細枝）
+    const vesselMat = makeOrganMaterial(0xe16c6c, {
+      opacity: 0.74,
+      emissiveIntensity: 0.09,
+      roughness: 0.35,
+      metalness: 0.05,
+      depthWrite: true,
+    });
+    vesselMat.userData = { emissiveScale: 0.52, opacityScale: 1.08 };
+
+    // 内部の胃粘膜ヒダ（rugae）ヒント（透過胃壁越しに縦走する淡い凹凸感）
+    const rugaeMat = makeOrganMaterial(0xd97706, {
+      opacity: 0.34,
+      emissiveIntensity: 0.07,
+      roughness: 0.55,
+      metalness: 0.02,
+      depthWrite: false,
+    });
+    rugaeMat.userData = { emissiveScale: 0.45, opacityScale: 0.62 };
+
+    // 小弯 (Lesser curvature) と大弯 (Greater curvature) の対制御曲線
+    // u=0: 胃底部ドーム頂点 → u=1: 幽門出口 [0.004, 0.232, 0.032]
+    // 肝左葉先端 [0.024, 0.298, 0.040]・横隔膜・脾臓・横行結腸との干渉を回避
+    const lesserCurve = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(0.041, 0.308, 0.013), // 胃底部ドーム基部（内側）
+        new THREE.Vector3(0.036, 0.296, 0.014), // 噴門切痕付近
+        new THREE.Vector3(0.032, 0.273, 0.024), // 胃体部小弯
+        new THREE.Vector3(0.027, 0.250, 0.032), // 角切痕 (incisura angularis)
+        new THREE.Vector3(0.017, 0.241, 0.033), // 幽門前庭部上縁
+        new THREE.Vector3(0.004, 0.239, 0.032), // 幽門上縁
+      ],
+      false,
+      'catmullrom',
+      0.5
     );
+    const greaterCurve = new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(0.079, 0.308, 0.013), // 胃底部ドーム基部（外側）
+        new THREE.Vector3(0.084, 0.296, 0.016), // 胃底部外側膨隆
+        new THREE.Vector3(0.085, 0.264, 0.026), // 胃体部大弯
+        new THREE.Vector3(0.065, 0.220, 0.039), // 大弯最下部膨隆
+        new THREE.Vector3(0.030, 0.214, 0.038), // 幽門前庭部下縁
+        new THREE.Vector3(0.004, 0.225, 0.032), // 幽門下縁
+      ],
+      false,
+      'catmullrom',
+      0.5
+    );
+
+    const tmpL = new THREE.Vector3();
+    const tmpG = new THREE.Vector3();
+    const tmpC0 = new THREE.Vector3();
+    const tmpC1 = new THREE.Vector3();
+
+    function evalStomachFrame(u) {
+      const uc = THREE.MathUtils.clamp(u, 0, 1);
+      lesserCurve.getPoint(uc, tmpL);
+      greaterCurve.getPoint(uc, tmpG);
+      const center = new THREE.Vector3().addVectors(tmpL, tmpG).multiplyScalar(0.5);
+
+      // 胃底部ドーム（u=0〜0.20）を半楕円状に持ち上げ、平坦な切り口を解消
+      const domeU = 0.20;
+      const domeLift = 0.015;
+      if (uc < domeU) {
+        const k = uc / domeU;
+        center.y += domeLift * Math.cos(k * Math.PI * 0.5);
+      }
+
+      const eps = 0.002;
+      const u0 = Math.max(0, uc - eps);
+      const u1 = Math.min(1, uc + eps);
+      tmpC0.addVectors(lesserCurve.getPoint(u0), greaterCurve.getPoint(u0)).multiplyScalar(0.5);
+      tmpC1.addVectors(lesserCurve.getPoint(u1), greaterCurve.getPoint(u1)).multiplyScalar(0.5);
+      if (u0 < domeU) tmpC0.y += domeLift * Math.cos((u0 / domeU) * Math.PI * 0.5);
+      if (u1 < domeU) tmpC1.y += domeLift * Math.cos((u1 / domeU) * Math.PI * 0.5);
+      const T = tmpC1.clone().sub(tmpC0).normalize();
+
+      const rawW = new THREE.Vector3().subVectors(tmpG, tmpL);
+      const rawHalfW = rawW.length() * 0.5;
+      const W = rawW.sub(T.clone().multiplyScalar(rawW.dot(T)));
+      if (W.lengthSq() < 1e-10) W.set(1, 0, 0);
+      W.normalize();
+      // 右手基底 [W, F, T]: F は腹側 (+Z) 向き、det = +1
+      const F = new THREE.Vector3().crossVectors(T, W).normalize();
+
+      // 胃底部ドーム丸みと幽門括約筋のくびれ
+      let domeScale = 1.0;
+      if (uc < domeU) {
+        const k = uc / domeU;
+        domeScale = Math.sin(k * Math.PI * 0.5);
+      }
+      const pyloricPinch = 1.0 - 0.14 * Math.exp(-Math.pow((uc - 0.95) / 0.055, 2));
+      const halfW = rawHalfW * domeScale * pyloricPinch;
+      const apRatio = 0.94 - 0.12 * Math.sin(uc * Math.PI) + 0.08 * Math.pow(uc, 3);
+      const apRadius = halfW * apRatio;
+      return { center, T, W, F, halfW, apRadius };
+    }
+
+    function evalStomachPoint(u, theta, normalOffset = 0, radialScale = 1.0) {
+      const f = evalStomachFrame(u);
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+      const endFade = Math.sin(THREE.MathUtils.clamp(u, 0, 1) * Math.PI);
+      const subtleWave = 1.0 + 0.018 * endFade * Math.sin(theta * 4 + 0.6) * (0.4 + 0.6 * Math.abs(sinT));
+      const antBias = sinT > 0 ? 1.04 : 0.96;
+      const rx = f.halfW * subtleWave * radialScale + normalOffset;
+      const rz = f.apRadius * antBias * subtleWave * radialScale + normalOffset;
+      return f.center
+        .clone()
+        .addScaledVector(f.W, cosT * rx)
+        .addScaledVector(f.F, sinT * rz);
+    }
+
+    // 7a. 胃本体カスタム BufferGeometry（外向き法線・シーム法線平均・ドーム閉鎖）
+    const uSegs = 40;
+    const rSegs = 26;
+    const uStart = 0.008;
+    const cols = rSegs + 1;
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+
+    for (let i = 0; i <= uSegs; i++) {
+      const v = i / uSegs;
+      const u = uStart + (1 - uStart) * v;
+      for (let j = 0; j <= rSegs; j++) {
+        const s = j / rSegs;
+        const theta = s * Math.PI * 2;
+        const pt = evalStomachPoint(u, theta, 0, 1.0);
+        positions.push(pt.x, pt.y, pt.z);
+        uvs.push(s, v);
+      }
+    }
+
+    for (let i = 0; i < uSegs; i++) {
+      for (let j = 0; j < rSegs; j++) {
+        const a = i * cols + j;
+        const b = (i + 1) * cols + j;
+        const c = (i + 1) * cols + (j + 1);
+        const d = i * cols + (j + 1);
+        indices.push(a, d, b);
+        indices.push(b, d, c);
+      }
+    }
+
+    // 胃底部極キャップ
+    const fundusFrame = evalStomachFrame(0);
+    const startCapIdx = positions.length / 3;
+    positions.push(fundusFrame.center.x, fundusFrame.center.y, fundusFrame.center.z);
+    uvs.push(0.5, 0);
+    for (let j = 0; j < rSegs; j++) {
+      indices.push(startCapIdx, j + 1, j);
+    }
+
+    // 幽門端キャップ
+    const pylorusFrame = evalStomachFrame(1);
+    const endCapIdx = positions.length / 3;
+    positions.push(pylorusFrame.center.x, pylorusFrame.center.y, pylorusFrame.center.z);
+    uvs.push(0.5, 1);
+    const lastOffset = uSegs * cols;
+    for (let j = 0; j < rSegs; j++) {
+      indices.push(endCapIdx, lastOffset + j, lastOffset + j + 1);
+    }
+
+    const stomachGeo = new THREE.BufferGeometry();
+    stomachGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    stomachGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    stomachGeo.setIndex(indices);
+    stomachGeo.computeVertexNormals();
+
+    // シーム (j=0 / j=rSegs) の法線を平均化し、両端極の法線を整列
+    const normalAttr = stomachGeo.attributes.normal;
+    const nA = new THREE.Vector3();
+    const nB = new THREE.Vector3();
+    for (let i = 0; i <= uSegs; i++) {
+      const idx0 = i * cols;
+      const idx1 = idx0 + rSegs;
+      nA.fromBufferAttribute(normalAttr, idx0);
+      nB.fromBufferAttribute(normalAttr, idx1);
+      nA.add(nB).normalize();
+      normalAttr.setXYZ(idx0, nA.x, nA.y, nA.z);
+      normalAttr.setXYZ(idx1, nA.x, nA.y, nA.z);
+    }
+    normalAttr.setXYZ(startCapIdx, -fundusFrame.T.x, -fundusFrame.T.y, -fundusFrame.T.z);
+    normalAttr.setXYZ(endCapIdx, pylorusFrame.T.x, pylorusFrame.T.y, pylorusFrame.T.z);
+    normalAttr.needsUpdate = true;
+
+    const stomachMesh = new THREE.Mesh(stomachGeo, wallMat);
+    stomachMesh.name = 'stomach-body';
+    stomachMesh.renderOrder = 2;
     g.add(stomachMesh);
 
+    const meshes = [stomachMesh];
+
+    // 7b. 噴門ネック（食道末端 [0.018, 0.300, 0.025] から胃体上部小弯へ連続接続）
+    const cardiaPts = [
+      [0.018, 0.300, 0.025],
+      [0.029, 0.296, 0.023],
+      [0.044, 0.286, 0.021],
+    ];
+    const cardiaMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(cardiaPts, (t) => sampleStops([0.0082, 0.0098, 0.0128], t), 12, 12, true),
+      detailMat
+    );
+    cardiaMesh.name = 'stomach-cardia';
+    cardiaMesh.renderOrder = 2;
+    g.add(cardiaMesh);
+    meshes.push(cardiaMesh);
+
+    const cardiaDir = new THREE.Vector3(0.011, -0.004, -0.002).normalize();
+    const cardiaRing = new THREE.Mesh(new THREE.TorusGeometry(0.0088, 0.0017, 8, 18), detailMat);
+    cardiaRing.name = 'stomach-cardiac-sphincter';
+    cardiaRing.position.set(0.019, 0.2995, 0.0248);
+    cardiaRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), cardiaDir);
+    cardiaRing.renderOrder = 2;
+    g.add(cardiaRing);
+    meshes.push(cardiaRing);
+
+    // 7c. 幽門括約筋リング（幽門管くびれ位置に直交配置）
+    const pyloricFrame = evalStomachFrame(0.955);
+    const pyloricRing = new THREE.Mesh(
+      new THREE.TorusGeometry(Math.max(0.0078, pyloricFrame.halfW * 1.04), 0.0016, 8, 20),
+      detailMat
+    );
+    pyloricRing.name = 'stomach-pyloric-sphincter';
+    pyloricRing.position.copy(pyloricFrame.center);
+    pyloricRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), pyloricFrame.T);
+    pyloricRing.renderOrder = 2;
+    g.add(pyloricRing);
+    meshes.push(pyloricRing);
+
+    // 7d. 十二指腸（球部膨隆〜後腹膜下行部〜水平部 → 小腸始点 [-0.020, 0.165, 0.032] 付近へ連続接続）
+    const duodenumPts = [
+      [0.008, 0.232, 0.032],  // 幽門管内から滑らかに連続
+      [-0.014, 0.234, 0.025], // 十二指腸球部
+      [-0.025, 0.205, 0.010], // 下行部（横行結腸後方）
+      [-0.022, 0.172, 0.008], // 水平部
+      [-0.020, 0.165, 0.026], // 十二指腸空腸曲 → 小腸始点へ収束
+    ];
+    const duodenumMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        duodenumPts,
+        (t) => {
+          const base = sampleStops([0.0080, 0.0108, 0.0092, 0.0088, 0.0086], t);
+          // 球部より遠位に微細な輪状ヒダ（Kerckring）起伏を付与
+          const fold = t > 0.28 ? 0.0006 * Math.sin(t * Math.PI * 18) : 0;
+          return base + fold;
+        },
+        28,
+        12,
+        true
+      ),
+      detailMat
+    );
+    duodenumMesh.name = 'stomach-duodenum';
+    duodenumMesh.renderOrder = 2;
+    g.add(duodenumMesh);
+    meshes.push(duodenumMesh);
+
+    // 7e. 胃粘膜ヒダ（rugae）ヒント — 胃壁内部を縦走する淡い3本
+    const rugaeConfigs = [
+      { thetaBase: Math.PI * 0.35, scale: 0.62, phase: 0.2 },
+      { thetaBase: Math.PI * 0.68, scale: 0.66, phase: 1.5 },
+      { thetaBase: Math.PI * 1.48, scale: 0.60, phase: 2.7 },
+    ];
+    for (const cfg of rugaeConfigs) {
+      const rPts = [];
+      const steps = 16;
+      for (let i = 0; i <= steps; i++) {
+        const s = i / steps;
+        const u = THREE.MathUtils.lerp(0.16, 0.84, s);
+        const theta = cfg.thetaBase + 0.16 * Math.sin(s * Math.PI * 3.0 + cfg.phase);
+        rPts.push(evalStomachPoint(u, theta, 0, cfg.scale));
+      }
+      const rugaMesh = new THREE.Mesh(
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rPts), 20, 0.0014, 6, false),
+        rugaeMat
+      );
+      rugaMesh.renderOrder = 1;
+      g.add(rugaMesh);
+      meshes.push(rugaMesh);
+    }
+
+    // 7f. 胃壁血管アーチ（大弯: 胃大網動脈、小弯: 胃動脈、前壁細枝）
+    //     本体と同一の evalStomachPoint(..., +0.0009) を参照して完全密着
+    const greaterArchPts = [];
+    for (let i = 0; i <= 24; i++) {
+      const u = THREE.MathUtils.lerp(0.16, 0.93, i / 24);
+      const p = evalStomachPoint(u, 0.05, 0.0009);
+      greaterArchPts.push([p.x, p.y, p.z]);
+    }
+    const greaterArchMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        greaterArchPts,
+        (t) => sampleStops([0.00065, 0.00125, 0.00130, 0.00110, 0.00075], t),
+        28,
+        6,
+        true
+      ),
+      vesselMat
+    );
+    greaterArchMesh.name = 'stomach-gastroepiploic-vessel';
+    greaterArchMesh.renderOrder = 3;
+    g.add(greaterArchMesh);
+    meshes.push(greaterArchMesh);
+
+    const lesserArchPts = [];
+    for (let i = 0; i <= 20; i++) {
+      const u = THREE.MathUtils.lerp(0.20, 0.93, i / 20);
+      const p = evalStomachPoint(u, Math.PI - 0.08, 0.0009);
+      lesserArchPts.push([p.x, p.y, p.z]);
+    }
+    const lesserArchMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        lesserArchPts,
+        (t) => sampleStops([0.00060, 0.00105, 0.00108, 0.00092, 0.00065], t),
+        24,
+        6,
+        true
+      ),
+      vesselMat
+    );
+    lesserArchMesh.name = 'stomach-gastric-vessel';
+    lesserArchMesh.renderOrder = 3;
+    g.add(lesserArchMesh);
+    meshes.push(lesserArchMesh);
+
+    const branchSeeds = [
+      { uStart: 0.30, uEnd: 0.38, thEnd: 1.05 },
+      { uStart: 0.48, uEnd: 0.54, thEnd: 1.18 },
+      { uStart: 0.66, uEnd: 0.72, thEnd: 0.96 },
+    ];
+    for (const br of branchSeeds) {
+      const bPts = [];
+      for (let i = 0; i <= 6; i++) {
+        const s = i / 6;
+        const u = THREE.MathUtils.lerp(br.uStart, br.uEnd, s);
+        const th = THREE.MathUtils.lerp(0.06, br.thEnd, s);
+        const p = evalStomachPoint(u, th, 0.0008);
+        bPts.push([p.x, p.y, p.z]);
+      }
+      const brMesh = new THREE.Mesh(
+        createTaperedTubeGeometry(bPts, (t) => THREE.MathUtils.lerp(0.00075, 0.00038, t), 10, 5, true),
+        vesselMat
+      );
+      brMesh.renderOrder = 3;
+      g.add(brMesh);
+      meshes.push(brMesh);
+    }
+
     organsGroup.add(g);
-    registerOrgan('stomach', g, [stomachMesh], { baseEmissive: 0.15, baseOpacity: 0.76 });
+    registerOrgan('stomach', g, meshes, {
+      baseEmissive: 0.14,
+      baseOpacity: 0.56,
+      maxOpacity: 0.88,
+      passEmissive: 0.24,
+      luoEmissive: 0.42,
+      belongEmissive: 1.15,
+    });
   }
 
   // --------------------------------------------------------------------------
@@ -1712,14 +2072,20 @@ export class AnatomyScene {
       }
 
       for (const mat of entry.materials) {
+        const emScale = mat.userData?.emissiveScale ?? 1.0;
+        const opScale = mat.userData?.opacityScale ?? 1.0;
         if (typeof mat.emissiveIntensity === 'number') {
-          mat.emissiveIntensity = THREE.MathUtils.lerp(mat.emissiveIntensity, targetEmissive, Math.min(1, dt * 8));
+          mat.emissiveIntensity = THREE.MathUtils.lerp(
+            mat.emissiveIntensity,
+            targetEmissive * emScale,
+            Math.min(1, dt * 8)
+          );
         }
         if (typeof mat.opacity === 'number') {
           const isShell = entry.id.startsWith('sanjiao_') && mat === entry.meshes[0]?.material;
           const desiredOp = isShell
             ? (entry.targetMode === 'none' ? 0.05 : entry.targetMode === 'belong' ? 0.18 : 0.11)
-            : targetOpacity;
+            : THREE.MathUtils.clamp(targetOpacity * opScale, 0, 0.96);
           mat.opacity = THREE.MathUtils.lerp(mat.opacity, desiredOp, Math.min(1, dt * 8));
         }
       }
