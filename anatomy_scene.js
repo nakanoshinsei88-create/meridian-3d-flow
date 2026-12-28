@@ -250,6 +250,30 @@ function sampleStops(stops, t) {
   return THREE.MathUtils.lerp(a, b, frac);
 }
 
+/**
+ * 滑らかな1次元 Catmull-Rom 補間（臓腑輪郭の折れ目・角張りを解消）
+ */
+function sampleSmoothStops(stops, t) {
+  const n = stops.length;
+  if (t <= 0) return stops[0];
+  if (t >= 1) return stops[n - 1];
+  const s = t * (n - 1);
+  const i = Math.min(Math.floor(s), n - 2);
+  const f = s - i;
+  const p0 = stops[Math.max(0, i - 1)];
+  const p1 = stops[i];
+  const p2 = stops[i + 1];
+  const p3 = stops[Math.min(n - 1, i + 2)];
+  const f2 = f * f;
+  const f3 = f2 * f;
+  return 0.5 * (
+    2 * p1 +
+    (-p0 + p2) * f +
+    (2 * p0 - 5 * p1 + 4 * p2 - p3) * f2 +
+    (-p0 + 3 * p1 - 3 * p2 + p3) * f3
+  );
+}
+
 // ============================================================================
 // ガラス／レントゲン調 半透明人体シルエット構築
 // ============================================================================
@@ -997,34 +1021,498 @@ function buildOrgansAndZones() {
   }
 
   // --------------------------------------------------------------------------
-  // 9. 肝 (liver)
+  // 9. 肝 (liver) — 右左葉の楔形カスタム造形・鎌状/冠状/肝円索・臓側面圧痕・下大静脈溝・肝門三脈管
   // --------------------------------------------------------------------------
   {
     const anchor = ORGAN_ANCHORS.liver;
     const g = new THREE.Group();
     g.name = 'organ-liver';
-    const mat = makeOrganMaterial(anchor.color, { opacity: 0.72, emissiveIntensity: 0.14 });
+    const meshes = [];
 
-    // 右葉中心(-X)から正中を越えて左葉(+X)へ楔形に伸びる
-    const liverMesh = new THREE.Mesh(
+    // 肝実質（半透明エメラルド・内部の門脈分岐と「属する」中心接続を柔らかく透過表示）
+    const parenchymaMat = makeOrganMaterial(anchor.color, {
+      opacity: 0.60,
+      emissiveIntensity: 0.13,
+      roughness: 0.40,
+      metalness: 0.05,
+      depthWrite: false,
+      side: THREE.FrontSide,
+    });
+    parenchymaMat.userData = { emissiveScale: 1.0, opacityScale: 1.0 };
+
+    // 鎌状間膜・冠状間膜・肝円索（線維性結合組織の淡色アクセント）
+    const ligCordMat = makeOrganMaterial(0xa7f3d0, {
+      opacity: 0.78,
+      emissiveIntensity: 0.09,
+      roughness: 0.46,
+      metalness: 0.02,
+      depthWrite: true,
+    });
+    ligCordMat.userData = { emissiveScale: 0.46, opacityScale: 1.08 };
+
+    const ligFinMat = makeOrganMaterial(0xd1fae5, {
+      opacity: 0.34,
+      emissiveIntensity: 0.06,
+      roughness: 0.50,
+      metalness: 0.0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    ligFinMat.userData = { emissiveScale: 0.38, opacityScale: 0.58 };
+
+    // 下大静脈（肝部・後面溝に収まる暗青系静脈）
+    const ivcMat = makeOrganMaterial(0x60a5fa, {
+      opacity: 0.74,
+      emissiveIntensity: 0.09,
+      roughness: 0.36,
+      metalness: 0.06,
+      depthWrite: true,
+    });
+    ivcMat.userData = { emissiveScale: 0.48, opacityScale: 1.05 };
+
+    // 門脈本幹および肝内分岐（透過実質越しに見える青緑系の脈管樹）
+    const portalMat = makeOrganMaterial(0x2dd4bf, {
+      opacity: 0.72,
+      emissiveIntensity: 0.11,
+      roughness: 0.34,
+      metalness: 0.06,
+      depthWrite: true,
+    });
+    portalMat.userData = { emissiveScale: 0.62, opacityScale: 1.02 };
+
+    const intraPortalMat = makeOrganMaterial(0x2dd4bf, {
+      opacity: 0.42,
+      emissiveIntensity: 0.10,
+      roughness: 0.38,
+      metalness: 0.04,
+      depthWrite: false,
+    });
+    intraPortalMat.userData = { emissiveScale: 0.58, opacityScale: 0.70 };
+
+    // 総肝管（肝門〜胆嚢頸部）と固有肝動脈ヒント
+    const ductMat = makeOrganMaterial(0x86efac, {
+      opacity: 0.80,
+      emissiveIntensity: 0.12,
+      roughness: 0.36,
+      metalness: 0.04,
+      depthWrite: true,
+    });
+    ductMat.userData = { emissiveScale: 0.72, opacityScale: 1.10 };
+
+    const arteryMat = makeOrganMaterial(0xf47272, {
+      opacity: 0.76,
+      emissiveIntensity: 0.09,
+      roughness: 0.36,
+      metalness: 0.05,
+      depthWrite: true,
+    });
+    arteryMat.userData = { emissiveScale: 0.44, opacityScale: 1.05 };
+
+    const liverXMin = -0.110; // 右葉外側縁
+    const liverXMax = 0.044;  // 左葉三角尖端
+
+    // 右(-X)→左(+X)方向のパラメトリック肝実質表面（横隔面・鋭い肝下縁・胆嚢窩・腎圧痕・胃圧痕・尾状/方形葉・IVC溝）
+    function evalLiverSurface(u, theta) {
+      const uc = THREE.MathUtils.clamp(u, 0, 1);
+      const x = THREE.MathUtils.lerp(liverXMin, liverXMax, uc);
+
+      // 右外側縁は滑らかな楕円接線、左葉尖端は三角楔形に自然収束
+      const rT = THREE.MathUtils.clamp(uc / 0.24, 0, 1);
+      const rightCap = Math.sqrt(Math.max(0, 1 - (1 - rT) * (1 - rT)));
+      const lT = THREE.MathUtils.clamp((1 - uc) / 0.24, 0, 1);
+      const leftCap = Math.pow(Math.sin(lT * Math.PI * 0.5), 0.78);
+      const endEnvelope = Math.max(0.001, rightCap * leftCap);
+
+      // 横隔膜ドーム（PR#70想定 y≈0.356)・右肺底(y=0.356)・胸郭前面(z=0.076)・胃/食道/大動脈・結腸曲との干渉を回避
+      const yTopBase = sampleSmoothStops([0.300, 0.324, 0.334, 0.333, 0.327, 0.322, 0.317, 0.307], uc);
+      const yBotBase = sampleSmoothStops([0.240, 0.224, 0.233, 0.247, 0.260, 0.274, 0.285, 0.296], uc);
+      const zFrontBase = sampleSmoothStops([0.036, 0.056, 0.065, 0.067, 0.064, 0.061, 0.059, 0.052], uc);
+      const zBackBase = sampleSmoothStops([-0.010, -0.021, -0.025, -0.025, -0.014, 0.032, 0.041, 0.044], uc);
+
+      const yMid = (yTopBase + yBotBase) * 0.5;
+      const ry = Math.max(0.0018, (yTopBase - yBotBase) * 0.5) * endEnvelope;
+      const zMid = (zFrontBase + zBackBase) * 0.5;
+      const rz = Math.max(0.0018, (zFrontBase - zBackBase) * 0.5) * endEnvelope;
+
+      const sinT = Math.sin(theta); // +1: 横隔面(上) / -1: 臓側面(下)
+      const cosT = Math.cos(theta); // +1: 前面(+Z) / -1: 後面(-Z)
+
+      let dy = ry * sinT;
+      let dz = rz * cosT;
+
+      // 肝下縁（前下角）の鋭い楔形ベベル
+      const antEdgeBoost = Math.pow(Math.max(0, cosT) * Math.max(0, -sinT), 0.9);
+      dz += rz * 0.18 * antEdgeBoost;
+      dy -= ry * 0.16 * antEdgeBoost;
+
+      // 右葉後上面（無漿膜野付近）の鈍い丸みと、後下面の斜め臓側傾斜
+      const rightWeight = 1 - THREE.MathUtils.smoothstep(uc, 0.08, 0.66);
+      const postSupFactor = Math.max(0, -cosT) * Math.max(0, sinT);
+      dy += ry * 0.10 * postSupFactor * rightWeight;
+      dz -= rz * 0.07 * postSupFactor * rightWeight;
+
+      const postInfFactor = Math.max(0, -cosT) * Math.max(0, -sinT);
+      dy += ry * 0.30 * postInfFactor * rightWeight;
+      dz += rz * 0.12 * postInfFactor * rightWeight;
+
+      // 前胸壁（肋骨弓）に沿うわずかな前方弯隆
+      dz += 0.0042 * Math.sin(uc * Math.PI) * Math.max(0, cosT) * endEnvelope;
+
+      let py = yMid + dy;
+      let pz = zMid + dz;
+
+      // 1. 鎌状間膜裂・肝円索切痕（左右葉の境界）
+      const falcXCenter = THREE.MathUtils.lerp(-0.011, -0.018, Math.max(0, sinT));
+      const falcBell = Math.exp(-Math.pow((x - falcXCenter) / 0.010, 2));
+      pz -= 0.0044 * falcBell * THREE.MathUtils.smoothstep(cosT, -0.15, 0.55) * endEnvelope;
+      py += 0.0075 * falcBell * (1 - THREE.MathUtils.smoothstep(sinT, -0.75, 0.30)) * (0.35 + 0.65 * Math.max(0, cosT)) * endEnvelope;
+
+      // 2. 胆嚢窩（既存胆嚢を干渉なく包み込む下面の凹み）
+      const infMask = 1 - THREE.MathUtils.smoothstep(sinT, -0.62, 0.08);
+      const gbX = (x - (-0.064)) / 0.024;
+      const gbZ = (pz - 0.045) / 0.022;
+      const gbBell = Math.exp(-(gbX * gbX + gbZ * gbZ));
+      py += 0.0185 * gbBell * infMask * endEnvelope;
+
+      // 3. 腎圧痕（右腎上極とのクリアランスを確保する後下面の凹み）
+      const renX = (x - (-0.056)) / 0.027;
+      const renZ = (pz - (-0.024)) / 0.024;
+      const renBell = Math.exp(-(renX * renX + renZ * renZ));
+      const postInfMask = (1 - THREE.MathUtils.smoothstep(sinT, -0.55, 0.15)) * (1 - THREE.MathUtils.smoothstep(cosT, -0.55, 0.25));
+      py += 0.0110 * renBell * postInfMask * endEnvelope;
+      pz += 0.0052 * renBell * postInfMask * endEnvelope;
+
+      // 4. 下大静脈溝（後面縦溝）
+      const ivcBell = Math.exp(-Math.pow((x - (-0.029)) / 0.0095, 2));
+      const postMask = 1 - THREE.MathUtils.smoothstep(cosT, -0.80, -0.15);
+      pz += 0.0072 * ivcBell * postMask * endEnvelope;
+
+      // 5. 尾状葉の穏やかな後方膨隆
+      const caudBell = Math.exp(-(Math.pow((x - (-0.015)) / 0.009, 2) + Math.pow((py - 0.286) / 0.024, 2)));
+      pz -= 0.0058 * caudBell * postMask * endEnvelope;
+
+      // 6. 方形葉の穏やかな膨隆（肝円索裂と胆嚢窩の間）
+      const quadBell = Math.exp(-(Math.pow((x - (-0.036)) / 0.013, 2) + Math.pow((pz - 0.038) / 0.018, 2)));
+      py -= 0.0038 * quadBell * infMask * endEnvelope;
+
+      // 7. 胃圧痕（左葉後下面の凹み）
+      const gasBell = Math.exp(-Math.pow((x - 0.018) / 0.024, 2));
+      pz += 0.0042 * gasBell * (1 - THREE.MathUtils.smoothstep(cosT, -0.75, 0.15)) * endEnvelope;
+
+      // 8. 正中上面の心圧痕と右葉横隔面のなだらかな丸み
+      py -= 0.0028 * Math.exp(-Math.pow((x - 0.004) / 0.028, 2)) * Math.max(0, sinT) * endEnvelope;
+      py += 0.0026 * Math.exp(-Math.pow((x - (-0.062)) / 0.052, 2)) * Math.max(0, sinT) * endEnvelope;
+
+      return new THREE.Vector3(x, py, pz);
+    }
+
+    // 9a. 肝実質カスタム BufferGeometry（外向き法線・シーム法線平均・両端極整列）
+    const uSegs = 44;
+    const rSegs = 30;
+    const cols = rSegs + 1;
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+
+    for (let i = 0; i <= uSegs; i++) {
+      const u = i / uSegs;
+      for (let j = 0; j <= rSegs; j++) {
+        const s = j / rSegs;
+        const p = evalLiverSurface(u, s * Math.PI * 2);
+        positions.push(p.x, p.y, p.z);
+        uvs.push(u, s);
+      }
+    }
+
+    // (dP/du) × (dP/dtheta) = (+X) × (+Y) = +Z（外向き）となる巻き順
+    for (let i = 0; i < uSegs; i++) {
+      for (let j = 0; j < rSegs; j++) {
+        const a = i * cols + j;
+        const b = (i + 1) * cols + j;
+        const c = (i + 1) * cols + (j + 1);
+        const d = i * cols + (j + 1);
+        indices.push(a, b, d);
+        indices.push(b, c, d);
+      }
+    }
+
+    // 右外側・左尖端極キャップ閉鎖
+    const addLiverCap = (ringOffset, uCoord, flip) => {
+      let cx = 0;
+      let cy = 0;
+      let cz = 0;
+      for (let j = 0; j < rSegs; j++) {
+        const base = (ringOffset + j) * 3;
+        cx += positions[base];
+        cy += positions[base + 1];
+        cz += positions[base + 2];
+      }
+      const capIdx = positions.length / 3;
+      positions.push(cx / rSegs, cy / rSegs, cz / rSegs);
+      uvs.push(uCoord, 0.5);
+      for (let j = 0; j < rSegs; j++) {
+        const a = ringOffset + j;
+        const b = ringOffset + j + 1;
+        if (flip) indices.push(capIdx, b, a);
+        else indices.push(capIdx, a, b);
+      }
+      return capIdx;
+    };
+    const rightCapIdx = addLiverCap(0, 0, false);
+    const leftCapIdx = addLiverCap(uSegs * cols, 1, true);
+
+    const liverGeo = new THREE.BufferGeometry();
+    liverGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    liverGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    liverGeo.setIndex(indices);
+    liverGeo.computeVertexNormals();
+
+    // シーム (j=0 / j=rSegs) 法線を平均化して継ぎ目を完全に消去し、極法線を外向きへ整列
+    const normalAttr = liverGeo.attributes.normal;
+    const nA = new THREE.Vector3();
+    const nB = new THREE.Vector3();
+    for (let i = 0; i <= uSegs; i++) {
+      const idx0 = i * cols;
+      const idx1 = idx0 + rSegs;
+      nA.fromBufferAttribute(normalAttr, idx0);
+      nB.fromBufferAttribute(normalAttr, idx1);
+      nA.add(nB).normalize();
+      normalAttr.setXYZ(idx0, nA.x, nA.y, nA.z);
+      normalAttr.setXYZ(idx1, nA.x, nA.y, nA.z);
+    }
+    normalAttr.setXYZ(rightCapIdx, -1, 0, 0);
+    normalAttr.setXYZ(leftCapIdx, 1, 0, 0);
+    normalAttr.needsUpdate = true;
+
+    const liverMesh = new THREE.Mesh(liverGeo, parenchymaMat);
+    liverMesh.name = 'liver-parenchyma';
+    liverMesh.renderOrder = 2;
+    g.add(liverMesh);
+    meshes.push(liverMesh);
+
+    // 9b. 鎌状間膜（基部コード＋半透明ひれ膜）
+    const falcSteps = 22;
+    const falcPts = [];
+    const finPos = [];
+    const finUvs = [];
+    const finIdx = [];
+
+    for (let i = 0; i <= falcSteps; i++) {
+      const s = i / falcSteps;
+      const th = THREE.MathUtils.lerp(-0.36 * Math.PI, 0.56 * Math.PI, s);
+      const fx = THREE.MathUtils.lerp(-0.011, -0.018, Math.max(0, Math.sin(th)));
+      const uF = (fx - liverXMin) / (liverXMax - liverXMin);
+      const p = evalLiverSurface(uF, th);
+      const nLen = Math.hypot(Math.sin(th), Math.cos(th)) || 1;
+      const sy = Math.sin(th) / nLen;
+      const cz = Math.cos(th) / nLen;
+      falcPts.push([p.x, p.y + sy * 0.0012, p.z + cz * 0.0015]);
+
+      const finOut = 0.0018 + 0.0056 * Math.sin(s * Math.PI) * (1 - 0.3 * s);
+      finPos.push(p.x, p.y - 0.0005, p.z - 0.0006);
+      finPos.push(
+        p.x + 0.0016 * Math.sin(s * Math.PI),
+        p.y + Math.sin(th) * finOut * 0.45,
+        p.z + Math.cos(th) * finOut
+      );
+      finUvs.push(0, s, 1, s);
+      if (i < falcSteps) {
+        const a = i * 2;
+        finIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    }
+
+    const falcCordMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(falcPts, (t) => 0.0012 + 0.0019 * Math.sin(t * Math.PI), 22, 8, true),
+      ligCordMat
+    );
+    falcCordMesh.name = 'liver-falciform-cord';
+    falcCordMesh.renderOrder = 3;
+    g.add(falcCordMesh);
+    meshes.push(falcCordMesh);
+
+    const falcFinGeo = new THREE.BufferGeometry();
+    falcFinGeo.setAttribute('position', new THREE.Float32BufferAttribute(finPos, 3));
+    falcFinGeo.setAttribute('uv', new THREE.Float32BufferAttribute(finUvs, 2));
+    falcFinGeo.setIndex(finIdx);
+    falcFinGeo.computeVertexNormals();
+    const falcFinMesh = new THREE.Mesh(falcFinGeo, ligFinMat);
+    falcFinMesh.name = 'liver-falciform-fin';
+    falcFinMesh.renderOrder = 3;
+    g.add(falcFinMesh);
+    meshes.push(falcFinMesh);
+
+    // 9c. 冠状間膜前葉ヒント（左右へ広がる上縁リッジ）
+    const corRightPts = [];
+    const corLeftPts = [];
+    for (let i = 0; i <= 10; i++) {
+      const s = i / 10;
+      const xR = THREE.MathUtils.lerp(-0.018, -0.072, s);
+      const pR = evalLiverSurface((xR - liverXMin) / (liverXMax - liverXMin), THREE.MathUtils.lerp(0.56, 0.64, s) * Math.PI);
+      corRightPts.push([pR.x, pR.y + 0.0009, pR.z - 0.0004]);
+
+      const xL = THREE.MathUtils.lerp(-0.018, 0.020, s);
+      const pL = evalLiverSurface((xL - liverXMin) / (liverXMax - liverXMin), THREE.MathUtils.lerp(0.56, 0.62, s) * Math.PI);
+      corLeftPts.push([pL.x, pL.y + 0.0009, pL.z - 0.0004]);
+    }
+    for (const [name, pts] of [['liver-coronary-R', corRightPts], ['liver-coronary-L', corLeftPts]]) {
+      const corMesh = new THREE.Mesh(
+        createTaperedTubeGeometry(pts, (t) => THREE.MathUtils.lerp(0.0016, 0.0007, t), 12, 6, true),
+        ligCordMat
+      );
+      corMesh.name = name;
+      corMesh.renderOrder = 3;
+      g.add(corMesh);
+      meshes.push(corMesh);
+    }
+
+    // 9d. 肝円索（臍切痕から前下方の臍方向へ細く伸びる索状構造）
+    const pNotch = evalLiverSurface((-0.011 - liverXMin) / (liverXMax - liverXMin), -0.30 * Math.PI);
+    const roundLigMesh = new THREE.Mesh(
       createTaperedTubeGeometry(
         [
-          [-0.096, 0.258, 0.018],
-          [-0.068, 0.285, 0.030],
-          [-0.025, 0.298, 0.038],
-          [0.024, 0.298, 0.040],
+          [pNotch.x, pNotch.y + 0.0015, pNotch.z - 0.003],
+          [pNotch.x + 0.002, pNotch.y - 0.005, pNotch.z + 0.003],
+          [-0.005, 0.236, 0.068],
+          [-0.001, 0.220, 0.072],
         ],
-        (t) => sampleStops([[0.028, 0.032], [0.042, 0.046], [0.032, 0.036], [0.014, 0.018]], t),
-        22,
-        16,
+        (t) => THREE.MathUtils.lerp(0.0021, 0.0009, t),
+        14,
+        8,
         true
       ),
-      mat
+      ligCordMat
     );
-    g.add(liverMesh);
+    roundLigMesh.name = 'liver-round-ligament';
+    roundLigMesh.renderOrder = 3;
+    g.add(roundLigMesh);
+    meshes.push(roundLigMesh);
+
+    // 9e. 下大静脈・肝部（後面のIVC溝に沿って走行）
+    const ivcMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [-0.029, 0.240, -0.018],
+          [-0.029, 0.268, -0.020],
+          [-0.028, 0.302, -0.018],
+          [-0.024, 0.330, -0.014],
+        ],
+        (t) => sampleStops([0.0038, 0.0066, 0.0070, 0.0045], t),
+        16,
+        12,
+        true
+      ),
+      ivcMat
+    );
+    ivcMesh.name = 'liver-ivc-retrohepatic';
+    ivcMesh.renderOrder = 2;
+    g.add(ivcMesh);
+    meshes.push(ivcMesh);
+
+    // 9f. 肝門三脈管（門脈本幹＋肝内分岐・総肝管→胆嚢頸・固有肝動脈）
+    const portalMainMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [-0.024, 0.232, 0.000],
+          [-0.027, 0.246, 0.008],
+          [-0.032, 0.260, 0.016],
+        ],
+        (t) => sampleStops([0.0028, 0.0052, 0.0046], t),
+        12,
+        10,
+        true
+      ),
+      portalMat
+    );
+    portalMainMesh.name = 'liver-portal-main';
+    portalMainMesh.renderOrder = 2;
+    g.add(portalMainMesh);
+    meshes.push(portalMainMesh);
+
+    const intraBranches = [
+      {
+        name: 'liver-portal-R1',
+        pts: [[-0.032, 0.260, 0.016], [-0.056, 0.278, 0.022], [-0.084, 0.288, 0.018]],
+        r: [0.0038, 0.0014],
+        ts: 14,
+      },
+      {
+        name: 'liver-portal-R2',
+        pts: [[-0.056, 0.278, 0.022], [-0.068, 0.304, 0.028], [-0.076, 0.316, 0.022]],
+        r: [0.0025, 0.0009],
+        ts: 10,
+      },
+      {
+        name: 'liver-portal-R3',
+        pts: [[-0.056, 0.278, 0.022], [-0.076, 0.256, 0.026], [-0.088, 0.246, 0.022]],
+        r: [0.0022, 0.0009],
+        ts: 10,
+      },
+      {
+        name: 'liver-portal-L',
+        pts: [[-0.032, 0.260, 0.016], [-0.012, 0.282, 0.036], [0.018, 0.299, 0.048]],
+        r: [0.0032, 0.0011],
+        ts: 14,
+      },
+    ];
+    for (const br of intraBranches) {
+      const brMesh = new THREE.Mesh(
+        createTaperedTubeGeometry(br.pts, (t) => THREE.MathUtils.lerp(br.r[0], br.r[1], t), br.ts, 7, true),
+        intraPortalMat
+      );
+      brMesh.name = br.name;
+      brMesh.renderOrder = 1;
+      g.add(brMesh);
+      meshes.push(brMesh);
+    }
+
+    const hepaticDuctMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [-0.036, 0.257, 0.019],
+          [-0.044, 0.248, 0.029],
+          [-0.052, 0.242, 0.036], // 既存胆嚢の頸部へ連続
+        ],
+        (t) => THREE.MathUtils.lerp(0.0020, 0.0015, t),
+        10,
+        8,
+        true
+      ),
+      ductMat
+    );
+    hepaticDuctMesh.name = 'liver-hepatic-duct';
+    hepaticDuctMesh.renderOrder = 3;
+    g.add(hepaticDuctMesh);
+    meshes.push(hepaticDuctMesh);
+
+    const hepaticArteryMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [-0.018, 0.236, 0.008],
+          [-0.024, 0.248, 0.015],
+          [-0.030, 0.262, 0.020],
+        ],
+        (t) => sampleStops([0.0009, 0.0017, 0.0012], t),
+        10,
+        8,
+        true
+      ),
+      arteryMat
+    );
+    hepaticArteryMesh.name = 'liver-hepatic-artery';
+    hepaticArteryMesh.renderOrder = 3;
+    g.add(hepaticArteryMesh);
+    meshes.push(hepaticArteryMesh);
 
     organsGroup.add(g);
-    registerOrgan('liver', g, [liverMesh], { baseEmissive: 0.14, baseOpacity: 0.72 });
+    registerOrgan('liver', g, meshes, {
+      baseEmissive: 0.13,
+      baseOpacity: 0.60,
+      maxOpacity: 0.88,
+      passEmissive: 0.24,
+      luoEmissive: 0.42,
+      belongEmissive: 1.05,
+    });
   }
 
   // --------------------------------------------------------------------------
@@ -1712,14 +2200,20 @@ export class AnatomyScene {
       }
 
       for (const mat of entry.materials) {
+        const emScale = mat.userData?.emissiveScale ?? 1.0;
+        const opScale = mat.userData?.opacityScale ?? 1.0;
         if (typeof mat.emissiveIntensity === 'number') {
-          mat.emissiveIntensity = THREE.MathUtils.lerp(mat.emissiveIntensity, targetEmissive, Math.min(1, dt * 8));
+          mat.emissiveIntensity = THREE.MathUtils.lerp(
+            mat.emissiveIntensity,
+            targetEmissive * emScale,
+            Math.min(1, dt * 8)
+          );
         }
         if (typeof mat.opacity === 'number') {
           const isShell = entry.id.startsWith('sanjiao_') && mat === entry.meshes[0]?.material;
           const desiredOp = isShell
             ? (entry.targetMode === 'none' ? 0.05 : entry.targetMode === 'belong' ? 0.18 : 0.11)
-            : targetOpacity;
+            : THREE.MathUtils.clamp(targetOpacity * opScale, 0, 0.96);
           mat.opacity = THREE.MathUtils.lerp(mat.opacity, desiredOp, Math.min(1, dt * 8));
         }
       }
