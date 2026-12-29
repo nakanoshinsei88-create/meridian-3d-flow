@@ -1122,49 +1122,522 @@ function buildOrgansAndZones() {
   }
 
   // --------------------------------------------------------------------------
-  // 13. 腎 (kidneys)
+  // 13. 腎 (kidneys) — そら豆形カスタム造形・腎門陥凹・腎錐体・大腎杯/腎盂・左右非対称副腎・腎動静脈/下大静脈・生理的狭窄尿管
   // --------------------------------------------------------------------------
   {
     const anchor = ORGAN_ANCHORS.kidneys;
     const g = new THREE.Group();
     g.name = 'organ-kidneys';
-    const mat = makeOrganMaterial(anchor.color, { opacity: 0.80, emissiveIntensity: 0.16 });
-    const ureterMat = makeOrganMaterial(0x7dd3fc, { opacity: 0.50, emissiveIntensity: 0.12 });
     const meshes = [];
 
+    // 階層的発光・透過スケール（KI「属する」/ BL「絡う」時に白飛びを抑えつつ内部構造の立体感を保持）
+    const tagMat = (mat, emissiveScale, opacityScale) => {
+      mat.userData.emissiveScale = emissiveScale;
+      mat.userData.opacityScale = opacityScale;
+      return mat;
+    };
+
+    // 腎実質（半透明アジュール・シアン皮質: 内部の腎錐体・腎杯と「属する」中心接続を透過表示）
+    const parenchymaMat = tagMat(
+      makeOrganMaterial(anchor.color, {
+        opacity: 0.52,
+        emissiveIntensity: 0.12,
+        roughness: 0.34,
+        metalness: 0.05,
+        depthWrite: false,
+        side: THREE.FrontSide,
+      }),
+      0.92,
+      0.96
+    );
+    parenchymaMat.emissive.setHex(0x0284c7);
+
+    // 腎錐体・髄質ヒント（透過実質越しに見える5葉の放射状ピラミッド）
+    const pyramidMat = tagMat(
+      makeOrganMaterial(0x1d4ed8, {
+        opacity: 0.62,
+        emissiveIntensity: 0.09,
+        roughness: 0.46,
+        metalness: 0.02,
+        depthWrite: false,
+      }),
+      0.52,
+      1.12
+    );
+    pyramidMat.emissive.setHex(0x1e40af);
+
+    // 大腎杯・腎盂（腎洞からじょうご状に尿管へ移行する淡シアン構造）
+    const pelvisMat = tagMat(
+      makeOrganMaterial(0xbae6fd, {
+        opacity: 0.72,
+        emissiveIntensity: 0.14,
+        roughness: 0.30,
+        metalness: 0.04,
+        depthWrite: true,
+      }),
+      0.76,
+      1.15
+    );
+    pelvisMat.emissive.setHex(0x38bdf8);
+
+    // 尿管（3箇所の生理的狭窄を伴う後腹膜S字カーブ → 膀胱底へ）
+    const ureterMat = tagMat(
+      makeOrganMaterial(0x7dd3fc, {
+        opacity: 0.56,
+        emissiveIntensity: 0.12,
+        roughness: 0.34,
+        metalness: 0.04,
+        depthWrite: false,
+      }),
+      0.66,
+      0.98
+    );
+
+    // 副腎（右=三角錐状・左=三日月状の非対称キャップ）
+    const adrenalMat = tagMat(
+      makeOrganMaterial(0xe0a458, {
+        opacity: 0.84,
+        emissiveIntensity: 0.11,
+        roughness: 0.42,
+        metalness: 0.04,
+        depthWrite: true,
+      }),
+      0.34,
+      1.10
+    );
+    adrenalMat.emissive.setHex(0xb45309);
+
+    // 腎動脈（腹大動脈から分岐し腎門で前後枝へ分かれる）
+    const arteryMat = tagMat(
+      makeOrganMaterial(0xf43f5e, {
+        opacity: 0.82,
+        emissiveIntensity: 0.12,
+        roughness: 0.32,
+        metalness: 0.06,
+        depthWrite: true,
+      }),
+      0.38,
+      1.10
+    );
+    arteryMat.emissive.setHex(0xe11d48);
+
+    // 腎静脈・下大静脈（腎部）（最前面を走行し、左腎静脈は腹大動脈の前方を横断）
+    const veinMat = tagMat(
+      makeOrganMaterial(0x3b82f6, {
+        opacity: 0.78,
+        emissiveIntensity: 0.10,
+        roughness: 0.36,
+        metalness: 0.06,
+        depthWrite: true,
+      }),
+      0.35,
+      1.08
+    );
+    veinMat.emissive.setHex(0x1d4ed8);
+
+    const KIDNEY_HALF_H = 0.0345;
+
+    // 腎ローカル基底（上極が内後傾、腎門が前内側向きになるよう回転）
+    const makeKidneyFrame = (side) => {
+      const center = new THREE.Vector3(side * 0.0565, side < 0 ? 0.191 : 0.203, -0.0445);
+      const upDir = new THREE.Vector3(-side * 0.19, 1.0, -0.08).normalize();
+      const approxLat = new THREE.Vector3(side * 0.89, 0, -0.45);
+      const latDir = approxLat
+        .clone()
+        .addScaledVector(upDir, -approxLat.dot(upDir))
+        .normalize();
+      const antDir = new THREE.Vector3().crossVectors(latDir, upDir).normalize();
+      if (antDir.z < 0) antDir.negate();
+      const det = new THREE.Vector3().crossVectors(latDir, upDir).dot(antDir);
+      return { side, center, latDir, upDir, antDir, det };
+    };
+
+    const localToWorld = (frame, lx, ly, lz) => [
+      frame.center.x + frame.latDir.x * lx + frame.upDir.x * ly + frame.antDir.x * lz,
+      frame.center.y + frame.latDir.y * lx + frame.upDir.y * ly + frame.antDir.y * lz,
+      frame.center.z + frame.latDir.z * lx + frame.upDir.z * ly + frame.antDir.z * lz,
+    ];
+
+    // そら豆形ローカル座標評価（外側凸縁・内側腎門陥凹・前後唇リッジ・後面の緩やかな扁平）
+    const evalKidneyLocal = (u, theta) => {
+      const uc = THREE.MathUtils.clamp(u, 0, 1);
+      const s = uc * 2 - 1; // -1: 下極, +1: 上極
+      const ly = s * KIDNEY_HALF_H;
+      const rawProf = Math.sqrt(Math.max(0, 1 - s * s));
+      const prof = Math.pow(rawProf, 0.86);
+      const poleWidth = 1.0 + 0.065 * Math.sin(s * Math.PI * 0.5);
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+
+      // 腎全体のC字湾曲（中央部が外側へ張り出し、両極が内側へ寄る）
+      const beanArc = 0.0082 * (rawProf - 0.34);
+      const rx = 0.0205 * prof * poleWidth;
+      const antBias = sinT >= 0 ? 1.07 : 0.87; // 前面はやや膨隆、後面はやや扁平
+      const rz = 0.0148 * prof * antBias;
+
+      let lx = beanArc + cosT * rx;
+      let lz = sinT * rz;
+
+      // 内側縁の腎門陥凹（前唇側をわずかに深くして脈管・腎盂の進出余白を形成）
+      const hilumY = Math.exp(-Math.pow((s + 0.02) / 0.40, 2));
+      const hilumAng = Math.pow(Math.max(0, -cosT), 1.9);
+      const antLipMask = 1.0 + 0.25 * THREE.MathUtils.smoothstep(sinT, -0.35, 0.55);
+      lx += 0.0082 * hilumY * hilumAng * antLipMask * rawProf;
+
+      // 腎門を縁取る前・後唇の控えめな隆起
+      const lipAng = Math.exp(-Math.pow((Math.abs(sinT) - 0.62) / 0.22, 2)) * Math.max(0, -cosT - 0.12);
+      const lipY = Math.exp(-Math.pow((s + 0.02) / 0.48, 2));
+      lz += Math.sign(sinT || 1) * 0.0019 * lipAng * lipY * rawProf;
+
+      // 外側凸縁の微細な有機的うねり（滑らかな輪郭を維持）
+      lx += 0.0008 * Math.sin(s * Math.PI * 3.0) * Math.max(0, cosT) * rawProf;
+
+      return [lx, ly, lz];
+    };
+
+    // シーム法線平均化・極法線整列付きロフト BufferGeometry 構築
+    const buildClosedLoft = (frame, uSegs, rSegs, evalFn, pinUpNormals = false) => {
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+      const cols = rSegs + 1;
+
+      for (let i = 0; i <= uSegs; i++) {
+        const u = i / uSegs;
+        for (let j = 0; j <= rSegs; j++) {
+          const v = j / rSegs;
+          const th = v * Math.PI * 2;
+          const [lx, ly, lz] = evalFn(u, th);
+          const wp = localToWorld(frame, lx, ly, lz);
+          positions.push(wp[0], wp[1], wp[2]);
+          uvs.push(v, u);
+        }
+      }
+
+      const flip = frame.det < 0;
+      for (let i = 0; i < uSegs; i++) {
+        for (let j = 0; j < rSegs; j++) {
+          const a = i * cols + j;
+          const b = (i + 1) * cols + j;
+          const c = (i + 1) * cols + (j + 1);
+          const d = i * cols + (j + 1);
+          if (flip) {
+            indices.push(a, d, b, b, d, c);
+          } else {
+            indices.push(a, b, d, b, c, d);
+          }
+        }
+      }
+
+      // 閉曲面の符号付き体積で法線の外側向きを保証（左副腎の反転を防止）
+      let signedVol = 0;
+      for (let t = 0; t < indices.length; t += 3) {
+        const a = indices[t] * 3;
+        const b = indices[t + 1] * 3;
+        const c = indices[t + 2] * 3;
+        const ax = positions[a], ay = positions[a + 1], az = positions[a + 2];
+        const bx = positions[b], by = positions[b + 1], bz = positions[b + 2];
+        const cx = positions[c], cy = positions[c + 1], cz = positions[c + 2];
+        signedVol += (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)) / 6;
+      }
+      if (signedVol < 0) {
+        for (let t = 0; t < indices.length; t += 3) {
+          const tmp = indices[t + 1];
+          indices[t + 1] = indices[t + 2];
+          indices[t + 2] = tmp;
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+
+      // 周方向シーム (j=0 / j=rSegs) の法線を平均化して継ぎ目を解消
+      const nAttr = geo.attributes.normal;
+      const nA = new THREE.Vector3();
+      const nB = new THREE.Vector3();
+      for (let i = 0; i <= uSegs; i++) {
+        const idx0 = i * cols;
+        const idx1 = i * cols + rSegs;
+        nA.fromBufferAttribute(nAttr, idx0);
+        nB.fromBufferAttribute(nAttr, idx1);
+        nA.add(nB);
+        if (nA.lengthSq() > 1e-10) {
+          nA.normalize();
+          nAttr.setXYZ(idx0, nA.x, nA.y, nA.z);
+          nAttr.setXYZ(idx1, nA.x, nA.y, nA.z);
+        }
+      }
+
+      // 両極の法線を平均（または基底 upDir に整列）して陰影の黒点を防ぐ
+      const avgPoleNormal = (ringOffset, fallback) => {
+        if (pinUpNormals) {
+          for (let j = 0; j <= rSegs; j++) {
+            nAttr.setXYZ(ringOffset + j, fallback.x, fallback.y, fallback.z);
+          }
+          return;
+        }
+        nA.set(0, 0, 0);
+        for (let j = 0; j < rSegs; j++) {
+          nB.fromBufferAttribute(nAttr, ringOffset + j);
+          nA.add(nB);
+        }
+        if (nA.lengthSq() > 1e-10) nA.normalize();
+        else nA.copy(fallback);
+        for (let j = 0; j <= rSegs; j++) {
+          nAttr.setXYZ(ringOffset + j, nA.x, nA.y, nA.z);
+        }
+      };
+      avgPoleNormal(0, frame.upDir.clone().negate());
+      avgPoleNormal(uSegs * cols, frame.upDir);
+      nAttr.needsUpdate = true;
+
+      return geo;
+    };
+
+    const pyramidSpecs = [
+      { outU: 0.16, inU: 0.34, outX: 0.0088, inX: 0.0036 },
+      { outU: 0.32, inU: 0.42, outX: 0.0132, inX: 0.0052 },
+      { outU: 0.50, inU: 0.50, outX: 0.0148, inX: 0.0060 },
+      { outU: 0.68, inU: 0.58, outX: 0.0134, inX: 0.0052 },
+      { outU: 0.84, inU: 0.66, outX: 0.0090, inX: 0.0036 },
+    ];
+
     for (const side of [1, -1]) {
-      // 右腎(-X)は肝臓があるためわずかに低い
-      const yOffset = side < 0 ? -0.008 : 0.005;
-      const kMesh = new THREE.Mesh(
-        createTaperedTubeGeometry(
-          [
-            [side * 0.048, 0.226 + yOffset, -0.044],
-            [side * 0.064, 0.200 + yOffset, -0.048],
-            [side * 0.048, 0.174 + yOffset, -0.042],
-          ],
-          (t) => sampleStops([[0.013, 0.012], [0.021, 0.017], [0.013, 0.012]], t),
-          14,
-          12,
-          true
-        ),
-        mat
-      );
+      const sideTag = side > 0 ? 'L' : 'R';
+      const isRight = side < 0;
+      const yOff = isRight ? -0.009 : 0.003; // 右腎(-X)は肝臓により低位
+      const frame = makeKidneyFrame(side);
+
+      // 13a. 腎実質（カスタムそら豆形）
+      const kGeo = buildClosedLoft(frame, 36, 28, evalKidneyLocal, true);
+      const kMesh = new THREE.Mesh(kGeo, parenchymaMat);
+      kMesh.name = `kidney-parenchyma-${sideTag}`;
+      kMesh.renderOrder = 2;
       g.add(kMesh);
       meshes.push(kMesh);
 
-      // 尿管 → 膀胱へ
-      const ureterCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 0.045, 0.195 + yOffset, -0.036),
-        new THREE.Vector3(side * 0.038, 0.095, -0.018),
-        new THREE.Vector3(side * 0.020, -0.025, 0.034),
-      ]);
-      const ureterMesh = new THREE.Mesh(new THREE.TubeGeometry(ureterCurve, 20, 0.0032, 8, false), ureterMat);
+      // 13b. 腎錐体（髄質の5葉を腎洞へ放射状に配置）
+      for (let pIdx = 0; pIdx < pyramidSpecs.length; pIdx++) {
+        const ps = pyramidSpecs[pIdx];
+        const pOuter = localToWorld(frame, ps.outX, (ps.outU * 2 - 1) * KIDNEY_HALF_H * 0.84, 0.0002);
+        const pInner = localToWorld(frame, ps.inX, (ps.inU * 2 - 1) * KIDNEY_HALF_H * 0.72, 0.0003);
+        const pyrMesh = new THREE.Mesh(
+          createTaperedTubeGeometry(
+            [pOuter, pInner],
+            (t) => [THREE.MathUtils.lerp(0.0038, 0.0014, t), THREE.MathUtils.lerp(0.0032, 0.0014, t)],
+            6,
+            8,
+            true
+          ),
+          pyramidMat
+        );
+        pyrMesh.name = `kidney-pyramid-${sideTag}-${pIdx}`;
+        pyrMesh.renderOrder = 1;
+        g.add(pyrMesh);
+        meshes.push(pyrMesh);
+      }
+
+      // 13c. 大腎杯（3枝）→ じょうご状腎盂 → 腎盂尿管移行部（UPJ）
+      const sinusPt = localToWorld(frame, 0.0018, -0.001, 0.0004);
+      const hilumLocal = evalKidneyLocal(0.49, Math.PI);
+      const hilumPt = localToWorld(frame, hilumLocal[0], hilumLocal[1], hilumLocal[2]);
+      const calyxTips = [
+        localToWorld(frame, 0.0044, 0.0125, 0.0003),
+        localToWorld(frame, 0.0058, 0.0002, 0.0002),
+        localToWorld(frame, 0.0044, -0.0122, 0.0003),
+      ];
+      for (let cIdx = 0; cIdx < calyxTips.length; cIdx++) {
+        const calyxMesh = new THREE.Mesh(
+          createTaperedTubeGeometry([calyxTips[cIdx], sinusPt], (t) => THREE.MathUtils.lerp(0.0022, 0.0038, t), 6, 8, true),
+          pelvisMat
+        );
+        calyxMesh.name = `kidney-calyx-${sideTag}-${cIdx}`;
+        calyxMesh.renderOrder = 1;
+        g.add(calyxMesh);
+        meshes.push(calyxMesh);
+      }
+
+      const upjPt = [side * 0.0415, 0.175 + yOff, -0.0365];
+      const pelvisMesh = new THREE.Mesh(
+        createTaperedTubeGeometry(
+          [sinusPt, hilumPt, [side * 0.0450, 0.189 + yOff, -0.0405], upjPt],
+          (t) => sampleStops([[0.0054, 0.0040], [0.0062, 0.0044], [0.0044, 0.0036], [0.0026, 0.0025]], t),
+          16,
+          10,
+          true
+        ),
+        pelvisMat
+      );
+      pelvisMesh.name = `kidney-pelvis-${sideTag}`;
+      pelvisMesh.renderOrder = 1;
+      g.add(pelvisMesh);
+      meshes.push(pelvisMesh);
+
+      // 13d. 副腎（右=三角錐状キャップ、左=上内側縁に沿う三日月状キャップ）
+      const adrenalGeo = buildClosedLoft(
+        frame,
+        20,
+        16,
+        (u, th) => {
+          const cosT = Math.cos(th);
+          const sinT = Math.sin(th);
+          if (isRight) {
+            const baseDome = Math.sin(Math.pow(u, 0.72) * Math.PI);
+            const pyramid = Math.pow(1 - u, 0.85);
+            const env = baseDome * (0.45 + 0.55 * pyramid);
+            const triMod = 1.0 + 0.14 * Math.cos(3 * th + 0.4);
+            const rx = 0.0128 * env * triMod;
+            const rz = 0.0080 * env * (sinT < 0 ? 0.80 : 1.06);
+            const cx = THREE.MathUtils.lerp(-0.0018, -0.0068, u);
+            const cy = THREE.MathUtils.lerp(0.0282, 0.0418, u) - 0.0018 * (cosT * cosT) * (1 - u);
+            return [cx + cosT * rx, cy, -0.0004 + sinT * rz];
+          }
+          const arch = Math.sin(u * Math.PI);
+          const tubeEnv = Math.pow(arch, 0.58);
+          const uK = THREE.MathUtils.lerp(0.76, 0.985, u);
+          const surf = evalKidneyLocal(uK, Math.PI * 0.92);
+          const sdx = surf[0] - 0.002;
+          const sdy = surf[1];
+          const sLen = Math.hypot(sdx, sdy) || 1;
+          const nx = sdx / sLen;
+          const ny = sdy / sLen;
+          const cx = surf[0] + nx * (0.0018 + 0.0006 * arch) - 0.0004;
+          const cy = surf[1] + ny * (0.0020 + 0.0008 * arch) + 0.0012;
+          const radW = 0.0068 * tubeEnv;
+          const radZ = 0.0072 * tubeEnv * (sinT < 0 ? 0.80 : 1.06);
+          return [cx + cosT * radW * nx, cy + cosT * radW * ny, -0.0002 + sinT * radZ];
+        },
+        false
+      );
+      const adrenalMesh = new THREE.Mesh(adrenalGeo, adrenalMat);
+      adrenalMesh.name = `kidney-adrenal-${sideTag}`;
+      adrenalMesh.renderOrder = 2;
+      g.add(adrenalMesh);
+      meshes.push(adrenalMesh);
+
+      // 13e. 腎動脈（腹大動脈から分岐し、腎静脈の後方・腎盂の前方を経て腎洞へ進入・2分岐）
+      const aortaY = isRight ? 0.194 : 0.203;
+      const artHilum = [hilumPt[0], hilumPt[1] + 0.001, hilumPt[2] + 0.0038];
+      const arteryMesh = new THREE.Mesh(
+        createTaperedTubeGeometry(
+          [
+            [-0.0052, aortaY, -0.0240],
+            [isRight ? -0.027 : 0.024, aortaY - 0.002, isRight ? -0.032 : -0.031],
+            artHilum,
+            localToWorld(frame, 0.003, 0.0015, 0.0026),
+          ],
+          (t) => sampleStops([0.0030, 0.0028, 0.0025, 0.0018], t),
+          14,
+          8,
+          true
+        ),
+        arteryMat
+      );
+      arteryMesh.name = `kidney-renal-artery-${sideTag}`;
+      arteryMesh.renderOrder = 2;
+      g.add(arteryMesh);
+      meshes.push(arteryMesh);
+
+      const artForks = [
+        localToWorld(frame, 0.0048, 0.0108, 0.0020),
+        localToWorld(frame, 0.0048, -0.0102, 0.0018),
+      ];
+      for (let fIdx = 0; fIdx < artForks.length; fIdx++) {
+        const forkMesh = new THREE.Mesh(
+          createTaperedTubeGeometry([artHilum, artForks[fIdx]], (t) => THREE.MathUtils.lerp(0.0018, 0.0010, t), 6, 6, true),
+          arteryMat
+        );
+        forkMesh.name = `kidney-renal-artery-branch-${sideTag}-${fIdx}`;
+        forkMesh.renderOrder = 2;
+        g.add(forkMesh);
+        meshes.push(forkMesh);
+      }
+
+      // 13f. 腎静脈（腎門最前面・左腎静脈は腹大動脈の前方を横断して下大静脈へ合流）
+      const veinY = isRight ? 0.197 : 0.202;
+      const ivcJoin = [-0.0235, veinY, -0.0190];
+      const veinPts = isRight
+        ? [ivcJoin, [-0.034, veinY - 0.003, -0.0265], [hilumPt[0], hilumPt[1] + 0.0015, hilumPt[2] + 0.0085]]
+        : [
+            ivcJoin,
+            [-0.011, veinY, -0.0088],
+            [0.005, veinY, -0.0088],
+            [0.025, veinY + 0.001, -0.0205],
+            [hilumPt[0], hilumPt[1] + 0.0015, hilumPt[2] + 0.0085],
+          ];
+      const veinMesh = new THREE.Mesh(
+        createTaperedTubeGeometry(veinPts, (t) => sampleStops([0.0038, 0.0036, 0.0032], t), isRight ? 12 : 20, 8, true),
+        veinMat
+      );
+      veinMesh.name = `kidney-renal-vein-${sideTag}`;
+      veinMesh.renderOrder = 2;
+      g.add(veinMesh);
+      meshes.push(veinMesh);
+
+      // 13g. 尿管（S状結腸の後方・腸腰筋前面を通る後腹膜ルート＋3箇所の生理的狭窄 → 膀胱底へ）
+      const ureterMesh = new THREE.Mesh(
+        createTaperedTubeGeometry(
+          [
+            [side * 0.0422, 0.178 + yOff, -0.0374],
+            upjPt,
+            [side * 0.040, 0.130 + yOff * 0.5, -0.029],
+            [side * 0.043, 0.056, -0.026],
+            [side * 0.044, -0.004, -0.012],
+            [side * 0.035, -0.028, 0.016],
+            [side * 0.020, -0.025, 0.034],
+          ],
+          (t) => sampleStops([0.0026, 0.0026, 0.0036, 0.0027, 0.0033, 0.0028, 0.0024], t),
+          32,
+          10,
+          true
+        ),
+        ureterMat
+      );
+      ureterMesh.name = `kidney-ureter-${sideTag}`;
+      ureterMesh.renderOrder = 2;
       g.add(ureterMesh);
       meshes.push(ureterMesh);
     }
 
+    // 13h. 下大静脈・腎部（腹大動脈の右側に沿い、肝部下大静脈方向へ滑らかに細まる）
+    const ivcSegMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [-0.0220, 0.155, -0.0195],
+          [-0.0228, 0.172, -0.0192],
+          [-0.0235, 0.200, -0.0190],
+          [-0.0265, 0.224, -0.0185],
+          [-0.0285, 0.237, -0.0182],
+        ],
+        (t) => {
+          const endFade =
+            Math.sin(THREE.MathUtils.clamp(t / 0.14, 0, 1) * Math.PI * 0.5) *
+            Math.sin(THREE.MathUtils.clamp((1 - t) / 0.14, 0, 1) * Math.PI * 0.5);
+          return 0.0058 * (0.48 + 0.52 * endFade);
+        },
+        24,
+        12,
+        true
+      ),
+      veinMat
+    );
+    ivcSegMesh.name = 'kidney-ivc-renal-segment';
+    ivcSegMesh.renderOrder = 2;
+    g.add(ivcSegMesh);
+    meshes.push(ivcSegMesh);
+
     organsGroup.add(g);
-    registerOrgan('kidneys', g, meshes, { baseEmissive: 0.16, baseOpacity: 0.78 });
+    registerOrgan('kidneys', g, meshes, {
+      baseEmissive: 0.12,
+      baseOpacity: 0.56,
+      maxOpacity: 0.78,
+      passEmissive: 0.24,
+      luoEmissive: 0.42,
+      belongEmissive: 1.05,
+    });
   }
 
   // --------------------------------------------------------------------------
@@ -1712,14 +2185,20 @@ export class AnatomyScene {
       }
 
       for (const mat of entry.materials) {
+        const eScale = mat.userData?.emissiveScale ?? 1.0;
+        const oScale = mat.userData?.opacityScale ?? 1.0;
         if (typeof mat.emissiveIntensity === 'number') {
-          mat.emissiveIntensity = THREE.MathUtils.lerp(mat.emissiveIntensity, targetEmissive, Math.min(1, dt * 8));
+          mat.emissiveIntensity = THREE.MathUtils.lerp(
+            mat.emissiveIntensity,
+            targetEmissive * eScale,
+            Math.min(1, dt * 8)
+          );
         }
         if (typeof mat.opacity === 'number') {
           const isShell = entry.id.startsWith('sanjiao_') && mat === entry.meshes[0]?.material;
           const desiredOp = isShell
             ? (entry.targetMode === 'none' ? 0.05 : entry.targetMode === 'belong' ? 0.18 : 0.11)
-            : targetOpacity;
+            : THREE.MathUtils.clamp(targetOpacity * oScale, 0.0, 0.98);
           mat.opacity = THREE.MathUtils.lerp(mat.opacity, desiredOp, Math.min(1, dt * 8));
         }
       }
