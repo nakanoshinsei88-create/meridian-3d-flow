@@ -1057,41 +1057,499 @@ function buildOrgansAndZones() {
   }
 
   // --------------------------------------------------------------------------
-  // 11. 大腸 (large_intestine)
+  // 11. 大腸 (large_intestine) — 盲腸嚢・虫垂・回盲部・3条の結腸ヒモ・3方向ハウストラ・左右結腸曲・直腸膨大部
   // --------------------------------------------------------------------------
   {
     const anchor = ORGAN_ANCHORS.large_intestine;
     const g = new THREE.Group();
     g.name = 'organ-large_intestine';
-    const mat = makeOrganMaterial(anchor.color, { opacity: 0.62, emissiveIntensity: 0.12 });
 
+    const tagMat = (mat, emissiveScale, opacityScale) => {
+      mat.userData.emissiveScale = emissiveScale;
+      mat.userData.opacityScale = opacityScale;
+      return mat;
+    };
+
+    const colonWallMat = tagMat(
+      makeOrganMaterial(anchor.color, {
+        opacity: 0.56,
+        emissiveIntensity: 0.10,
+        roughness: 0.44,
+        metalness: 0.04,
+        depthWrite: false,
+      }),
+      0.72,
+      0.88
+    );
+    const lumenMat = tagMat(
+      makeOrganMaterial(0x94a3b8, {
+        opacity: 0.22,
+        emissiveIntensity: 0.06,
+        roughness: 0.34,
+        metalness: 0.02,
+        depthWrite: false,
+      }),
+      0.40,
+      0.36
+    );
+    const taeniaMat = tagMat(
+      makeOrganMaterial(0xf1f5f9, {
+        opacity: 0.68,
+        emissiveIntensity: 0.12,
+        roughness: 0.36,
+        metalness: 0.06,
+        depthWrite: false,
+      }),
+      0.86,
+      1.0
+    );
+    const appendageMat = tagMat(
+      makeOrganMaterial(0xcbd5e1, {
+        opacity: 0.60,
+        emissiveIntensity: 0.10,
+        roughness: 0.46,
+        metalness: 0.04,
+        depthWrite: false,
+      }),
+      0.66,
+      0.90
+    );
+    const vesselMat = tagMat(
+      makeOrganMaterial(0xf43f5e, {
+        opacity: 0.24,
+        emissiveIntensity: 0.06,
+        roughness: 0.42,
+        metalness: 0.05,
+        depthWrite: false,
+      }),
+      0.28,
+      0.38
+    );
+
+    const smooth01 = (x) => {
+      const t = THREE.MathUtils.clamp(x, 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+
+    // 解剖学的正位: 右結腸曲(肝曲)は低く前方、左結腸曲(脾曲)は高く後方、横行結腸は前下方へ緩やかに下垂
     const colonPts = [
-      [-0.074, 0.042, 0.034], // 盲腸
-      [-0.080, 0.110, 0.030], // 上行結腸
-      [-0.076, 0.172, 0.038], // 右結腸曲
-      [-0.030, 0.168, 0.056], // 横行結腸右
-      [0.030, 0.168, 0.056],  // 横行結腸左
-      [0.082, 0.182, 0.032],  // 左結腸曲
-      [0.084, 0.105, 0.025],  // 下行結腸
-      [0.062, 0.035, 0.022],  // S状結腸
-      [0.008, 0.010, -0.012],
-      [0.000, -0.045, -0.026], // 直腸
+      [-0.077, 0.018, 0.030],  // 盲腸底（cecal pole）
+      [-0.078, 0.048, 0.033],  // 盲腸体・回盲部
+      [-0.081, 0.102, 0.030],  // 上行結腸中部
+      [-0.082, 0.148, 0.032],  // 上行結腸上部
+      [-0.076, 0.168, 0.042],  // 右結腸曲（肝曲）
+      [-0.048, 0.169, 0.064],  // 横行結腸右部
+      [0.000, 0.163, 0.071],   // 横行結腸中央（緩やかな前下垂）
+      [0.048, 0.177, 0.062],   // 横行結腸左部（小腸係蹄からクリアランス確保）
+      [0.084, 0.191, 0.024],   // 左結腸曲（脾曲）
+      [0.086, 0.148, 0.022],   // 下行結腸上部
+      [0.084, 0.095, 0.023],   // 下行結腸中部
+      [0.076, 0.048, 0.030],   // 下行〜S状結腸移行部
+      [0.050, 0.034, 0.039],   // S状結腸外側係蹄
+      [0.024, 0.024, 0.032],   // S状結腸内側係蹄（左尿管の前方をクリアに跨ぐ）
+      [0.006, 0.006, -0.006],  // 直腸S状結腸移行部
+      [0.000, -0.015, -0.026], // 直腸上部
+      [0.000, -0.034, -0.028], // 直腸膨大部（rectal ampulla）
+      [0.000, -0.050, -0.024], // 直腸下部
+      [0.000, -0.063, -0.028], // 肛門管
     ];
-    // 膨起（ハウストラ）を周期変調で表現
-    const colonMesh = new THREE.Mesh(
+
+    const colonCurve = new THREE.CatmullRomCurve3(
+      colonPts.map((p) => new THREE.Vector3(p[0], p[1], p[2])),
+      false,
+      'catmullrom',
+      0.5
+    );
+
+    // Parallel-transport frames を高密度に前計算し、本体・内腔・結腸ヒモ・虫垂・辺縁動脈で完全共用
+    const frameDivs = 160;
+    const colonCenters = [];
+    const colonTangents = [];
+    const colonNormals = [];
+    const colonBinormals = [];
+    for (let i = 0; i <= frameDivs; i++) {
+      const u = i / frameDivs;
+      colonCenters.push(colonCurve.getPointAt(u));
+      colonTangents.push(colonCurve.getTangentAt(u).normalize());
+    }
+    const colonInitN = new THREE.Vector3()
+      .crossVectors(colonTangents[0], new THREE.Vector3(0, 0, 1))
+      .normalize();
+    const colonInitB = new THREE.Vector3()
+      .crossVectors(colonTangents[0], colonInitN)
+      .normalize();
+    colonNormals.push(colonInitN);
+    colonBinormals.push(colonInitB);
+    for (let i = 1; i <= frameDivs; i++) {
+      const prevT = colonTangents[i - 1];
+      const currT = colonTangents[i];
+      const axis = new THREE.Vector3().crossVectors(prevT, currT);
+      const currN = colonNormals[i - 1].clone();
+      if (axis.lengthSq() > 1e-8) {
+        axis.normalize();
+        const angle = Math.acos(THREE.MathUtils.clamp(prevT.dot(currT), -1, 1));
+        currN.applyAxisAngle(axis, angle);
+      }
+      currN.normalize();
+      colonNormals.push(currN);
+      colonBinormals.push(new THREE.Vector3().crossVectors(currT, currN).normalize());
+    }
+
+    const sampleColonFrame = (u) => {
+      const scaled = THREE.MathUtils.clamp(u, 0, 1) * frameDivs;
+      const i0 = Math.min(frameDivs - 1, Math.floor(scaled));
+      const frac = scaled - i0;
+      const center = new THREE.Vector3().lerpVectors(colonCenters[i0], colonCenters[i0 + 1], frac);
+      const T = new THREE.Vector3().lerpVectors(colonTangents[i0], colonTangents[i0 + 1], frac).normalize();
+      const N = new THREE.Vector3().lerpVectors(colonNormals[i0], colonNormals[i0 + 1], frac).normalize();
+      const B = new THREE.Vector3().lerpVectors(colonBinormals[i0], colonBinormals[i0 + 1], frac).normalize();
+      return { center, T, N, B };
+    };
+
+    // 口径プロファイル [rxScaleBasis, rzScaleBasis]: 盲腸最大 → 下行/S状へ逓減 → 直腸膨大部でやや扁平拡張 → 肛門管
+    const caliberStops = [
+      [0.0220, 0.0210], // u=0.00 盲腸底付近
+      [0.0218, 0.0205], // u=0.09 上行結腸下部
+      [0.0195, 0.0185], // u=0.18 上行結腸上部
+      [0.0182, 0.0176], // u=0.27 右結腸曲
+      [0.0172, 0.0168], // u=0.36 横行結腸右
+      [0.0168, 0.0164], // u=0.45 横行結腸中央
+      [0.0160, 0.0156], // u=0.54 左結腸曲
+      [0.0152, 0.0148], // u=0.64 下行結腸
+      [0.0142, 0.0138], // u=0.73 S状結腸前半
+      [0.0134, 0.0128], // u=0.82 S状結腸後半
+      [0.0128, 0.0118], // u=0.89 直腸S状移行部
+      [0.0166, 0.0132], // u=0.94 直腸膨大部（前後やや扁平）
+      [0.0080, 0.0074], // u=1.00 肛門管
+    ];
+
+    // 3条の結腸ヒモの位相基準角（初期N=+X medial, B=-Z posterior のため -π/2 が前面自由ヒモ）
+    const taeniaPhaseAt = (u) => -Math.PI * 0.5 + 0.16 * Math.sin(u * Math.PI * 1.4);
+    const haustraCount = 26;
+
+    const evalColonSurfaceRadius = (u, theta, opts = {}) => {
+      const {
+        scale = 1.0,
+        haustraScale = 1.0,
+        radialBias = 0.0,
+        pinchScale = 1.0,
+      } = opts;
+      const basePair = sampleStops(caliberStops, u);
+      const baseR = (basePair[0] + basePair[1]) * 0.5;
+      const anisoX = basePair[0] / baseR;
+      const anisoZ = basePair[1] / baseR;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+
+      // 盲腸底と肛門管端の滑らかな丸み閉鎖
+      const cecalDome = u < 0.042 ? Math.pow(Math.max(0, Math.sin((u / 0.042) * Math.PI * 0.5)), 0.62) : 1.0;
+      const analDome = u > 0.982 ? Math.pow(Math.max(0, Math.sin(((1.0 - u) / 0.018) * Math.PI * 0.5)), 0.42) : 1.0;
+      const endDome = cecalDome * analDome;
+
+      // ハウストラは盲腸〜S状結腸で顕著、直腸S状移行部以降は消失
+      const hMask =
+        haustraScale *
+        smooth01((u - 0.015) / 0.035) *
+        (1.0 - smooth01((u - 0.72) / 0.14));
+
+      const baseAng = taeniaPhaseAt(u);
+      const psi = 3 * (theta - baseAng);
+      const taeniaPinch = Math.pow(0.5 + 0.5 * Math.cos(psi), 6.0);
+      const pouchMask = 1.0 - Math.pow(0.5 + 0.5 * Math.cos(psi), 1.6);
+
+      // 連続的な軽微位相ずらしで半月ヒダを自然な斜走感にしつつ継ぎ目を回避
+      const phaseS = u * Math.PI * 2 * haustraCount + 0.32 * Math.sin(theta - baseAng);
+      const wave01 = 0.5 - 0.5 * Math.cos(phaseS);
+      const pouchShape = Math.pow(wave01 + 0.025, 0.56) - 0.12;
+
+      const ampScale = baseR / 0.0185;
+      const pouchBulge = 0.0036 * ampScale * hMask * pouchMask * Math.max(0, pouchShape);
+      const semilunarCrease = -0.0020 * ampScale * hMask * (1.0 - wave01) * (0.42 + 0.58 * pouchMask);
+      const taeniaFurrow = -0.0024 * pinchScale * ampScale * hMask * taeniaPinch;
+
+      // 直腸膨大部のわずかな横ヒダ（Houston's valves）凹凸ヒント
+      let rectalFoldIndent = 0.0;
+      if (u > 0.86 && u < 0.965 && haustraScale > 0) {
+        const fold1 = Math.exp(-Math.pow((u - 0.892) / 0.010, 2)) * Math.max(0, cosT);
+        const fold2 = Math.exp(-Math.pow((u - 0.924) / 0.010, 2)) * Math.max(0, -cosT);
+        const fold3 = Math.exp(-Math.pow((u - 0.952) / 0.009, 2)) * Math.max(0, cosT);
+        rectalFoldIndent = -0.0014 * (fold1 + 1.2 * fold2 + 0.85 * fold3);
+      }
+
+      const rCore = baseR * endDome + (pouchBulge + semilunarCrease + taeniaFurrow + rectalFoldIndent) * endDome;
+      const rFinal = Math.max(0.0004, rCore * scale + radialBias * endDome);
+      return [rFinal * anisoX, rFinal * anisoZ];
+    };
+
+    const sampleColonSurface = (u, theta, opts = {}) => {
+      const { center, N, B } = sampleColonFrame(u);
+      const [rx, rz] = evalColonSurfaceRadius(u, theta, opts);
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+      return [
+        center.x + N.x * cosT * rx + B.x * sinT * rz,
+        center.y + N.y * cosT * rx + B.y * sinT * rz,
+        center.z + N.z * cosT * rx + B.z * sinT * rz,
+      ];
+    };
+
+    const buildClosedColonLoft = (uSegs, vSegs, opts = {}) => {
+      const cols = vSegs + 1;
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+
+      const startPt = colonCenters[0];
+      const endPt = colonCenters[frameDivs];
+
+      // 始端極（盲腸底）
+      for (let j = 0; j <= vSegs; j++) {
+        positions.push(startPt.x, startPt.y, startPt.z);
+        uvs.push(j / vSegs, 0);
+      }
+      // 中間リング
+      for (let i = 1; i < uSegs; i++) {
+        const u = i / uSegs;
+        for (let j = 0; j <= vSegs; j++) {
+          const v = j / vSegs;
+          const theta = v * Math.PI * 2;
+          const p = sampleColonSurface(u, theta, opts);
+          positions.push(p[0], p[1], p[2]);
+          uvs.push(v, u);
+        }
+      }
+      // 終端極（肛門管）
+      for (let j = 0; j <= vSegs; j++) {
+        positions.push(endPt.x, endPt.y, endPt.z);
+        uvs.push(j / vSegs, 1);
+      }
+
+      for (let i = 0; i < uSegs; i++) {
+        for (let j = 0; j < vSegs; j++) {
+          const a = i * cols + j;
+          const b = (i + 1) * cols + j;
+          const c = (i + 1) * cols + (j + 1);
+          const d = i * cols + (j + 1);
+          if (i > 0) indices.push(a, d, b);
+          if (i < uSegs - 1) indices.push(b, d, c);
+        }
+      }
+
+      // 符号付き体積チェックで外向きワインディングを保証
+      let signedVol6 = 0;
+      for (let i = 0; i < indices.length; i += 3) {
+        const ia = indices[i] * 3, ib = indices[i + 1] * 3, ic = indices[i + 2] * 3;
+        signedVol6 +=
+          positions[ia] * (positions[ib + 1] * positions[ic + 2] - positions[ib + 2] * positions[ic + 1]) +
+          positions[ia + 1] * (positions[ib + 2] * positions[ic] - positions[ib] * positions[ic + 2]) +
+          positions[ia + 2] * (positions[ib] * positions[ic + 1] - positions[ib + 1] * positions[ic]);
+      }
+      if (signedVol6 < 0) {
+        for (let i = 0; i < indices.length; i += 3) {
+          const tmp = indices[i + 1];
+          indices[i + 1] = indices[i + 2];
+          indices[i + 2] = tmp;
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+
+      // 周方向シームと両極点の法線を平均化
+      const nAttr = geo.attributes.normal;
+      for (let i = 1; i < uSegs; i++) {
+        const i0 = i * cols;
+        const i1 = i * cols + vSegs;
+        const nx = nAttr.getX(i0) + nAttr.getX(i1);
+        const ny = nAttr.getY(i0) + nAttr.getY(i1);
+        const nz = nAttr.getZ(i0) + nAttr.getZ(i1);
+        const len = Math.hypot(nx, ny, nz) || 1;
+        nAttr.setXYZ(i0, nx / len, ny / len, nz / len);
+        nAttr.setXYZ(i1, nx / len, ny / len, nz / len);
+      }
+      for (const rowOffset of [0, uSegs * cols]) {
+        let nx = 0, ny = 0, nz = 0;
+        for (let j = 0; j < vSegs; j++) {
+          nx += nAttr.getX(rowOffset + j);
+          ny += nAttr.getY(rowOffset + j);
+          nz += nAttr.getZ(rowOffset + j);
+        }
+        const len = Math.hypot(nx, ny, nz) || 1;
+        nx /= len; ny /= len; nz /= len;
+        for (let j = 0; j <= vSegs; j++) {
+          nAttr.setXYZ(rowOffset + j, nx, ny, nz);
+        }
+      }
+      nAttr.needsUpdate = true;
+      return geo;
+    };
+
+    const meshes = [];
+
+    // 1. 半透明外膜・ハウストラ結腸壁（3方向膨起＋半月ヒダ＋盲腸丸底＋直腸膨大部）
+    const colonMainMesh = new THREE.Mesh(
+      buildClosedColonLoft(144, 28, { scale: 1.0, haustraScale: 1.0, pinchScale: 1.0 }),
+      colonWallMat
+    );
+    colonMainMesh.name = 'colon-main-haustra';
+    colonMainMesh.renderOrder = 2;
+    g.add(colonMainMesh);
+    meshes.push(colonMainMesh);
+
+    // 2. 内腔コア（壁厚と陰影の奥行きを表現する半透明コア）
+    const colonLumenMesh = new THREE.Mesh(
+      buildClosedColonLoft(72, 14, { scale: 0.58, haustraScale: 0.22, pinchScale: 0.3 }),
+      lumenMat
+    );
+    colonLumenMesh.name = 'colon-lumen-core';
+    colonLumenMesh.renderOrder = 1;
+    g.add(colonLumenMesh);
+    meshes.push(colonLumenMesh);
+
+    // 3. 3条の結腸ヒモ（自由ヒモ・腸間膜ヒモ・大網ヒモ）— 盲腸底付近に収束し直腸S状移行部で消失
+    const taeniaDefs = [
+      { name: 'colon-taenia-libera', offset: 0 },
+      { name: 'colon-taenia-mesocolica', offset: (Math.PI * 2) / 3 },
+      { name: 'colon-taenia-omentalis', offset: (Math.PI * 4) / 3 },
+    ];
+    for (const def of taeniaDefs) {
+      const uStart = 0.014;
+      const uEnd = 0.845;
+      const segs = 112;
+      const ribbonPts = [];
+      for (let i = 0; i <= segs; i++) {
+        const u = THREE.MathUtils.lerp(uStart, uEnd, i / segs);
+        const theta = taeniaPhaseAt(u) + def.offset;
+        ribbonPts.push(sampleColonSurface(u, theta, { scale: 1.0, haustraScale: 1.0, radialBias: 0.00055 }));
+      }
+      const ribbonMesh = new THREE.Mesh(
+        createTaperedTubeGeometry(
+          ribbonPts,
+          (t) => {
+            const fadeIn = smooth01(t / 0.05);
+            const fadeOut = 1.0 - smooth01((t - 0.86) / 0.14);
+            const w = (0.0018 * fadeIn * fadeOut) + 0.00035;
+            return [w, w * 0.52];
+          },
+          104,
+          6,
+          true
+        ),
+        taeniaMat
+      );
+      ribbonMesh.name = def.name;
+      ribbonMesh.renderOrder = 3;
+      g.add(ribbonMesh);
+      meshes.push(ribbonMesh);
+    }
+
+    // 4. 虫垂（vermiform appendix）— 盲腸底後内側の3ヒモ収束点付近から内下方へ緩やかに湾曲
+    const appendixAnchor = sampleColonSurface(0.018, Math.PI * 0.16, { scale: 0.88, haustraScale: 0.25 });
+    const appendixMesh = new THREE.Mesh(
       createTaperedTubeGeometry(
-        colonPts,
-        (t) => 0.0185 + 0.0028 * Math.sin(t * Math.PI * 26),
-        68,
-        14,
+        [
+          appendixAnchor,
+          [-0.062, 0.016, 0.025],
+          [-0.051, 0.008, 0.021],
+          [-0.041, 0.006, 0.019],
+          [-0.036, 0.010, 0.021],
+        ],
+        (t) => {
+          const tipRound = t > 0.86 ? Math.sin(((1.0 - t) / 0.14) * Math.PI * 0.5) : 1.0;
+          return sampleStops([0.0038, 0.0032, 0.0027, 0.0024, 0.0019], t) * Math.max(0.28, tipRound);
+        },
+        18,
+        10,
         true
       ),
-      mat
+      appendageMat
     );
-    g.add(colonMesh);
+    appendixMesh.name = 'colon-cecal-appendix';
+    appendixMesh.renderOrder = 2;
+    g.add(appendixMesh);
+    meshes.push(appendixMesh);
+
+    // 5. 回盲部接合カラー（既存 small_intestine 終端 [-0.055, 0.048, 0.034] と盲腸内側壁を連続接続）
+    const ileocecalMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [-0.055, 0.048, 0.034],
+          [-0.062, 0.048, 0.0335],
+          [-0.070, 0.048, 0.0330],
+        ],
+        (t) => sampleStops([0.0114, 0.0104, 0.0128], t),
+        10,
+        12,
+        true
+      ),
+      appendageMat
+    );
+    ileocecalMesh.name = 'colon-ileocecal-collar';
+    ileocecalMesh.renderOrder = 2;
+    g.add(ileocecalMesh);
+    meshes.push(ileocecalMesh);
+
+    // 6. 肛門括約筋カフリング（肛門管遠位の輪状構造ヒント・接線方向に厳密直交配置）
+    const analU = 0.985;
+    const analFrame = sampleColonFrame(analU);
+    const [analRx, analRz] = evalColonSurfaceRadius(analU, 0, { scale: 1.0, haustraScale: 0.0 });
+    const sphincterR = (analRx + analRz) * 0.5 + 0.0005;
+    const sphincterMesh = new THREE.Mesh(new THREE.TorusGeometry(sphincterR, 0.0015, 8, 22), appendageMat);
+    sphincterMesh.name = 'colon-anal-sphincter';
+    sphincterMesh.position.copy(analFrame.center);
+    // TorusGeometry の法線 (+Z) を肛門管接線 (-T: 前上方) へ正確に一致させる
+    sphincterMesh.rotation.x = -Math.PI * 0.5 + Math.atan2(-analFrame.T.z, -analFrame.T.y);
+    sphincterMesh.renderOrder = 2;
+    g.add(sphincterMesh);
+    meshes.push(sphincterMesh);
+
+    // 7. 辺縁動脈ヒント（腸間膜根方向への射影で内側凹面に沿う細い走行を安定維持）
+    const mesenteryRoot = new THREE.Vector3(0.0, 0.105, 0.012);
+    const vesselPts = [];
+    const vesselSamples = 56;
+    for (let i = 0; i <= vesselSamples; i++) {
+      const u = THREE.MathUtils.lerp(0.048, 0.705, i / vesselSamples);
+      const { center, N, B } = sampleColonFrame(u);
+      const toRoot = mesenteryRoot.clone().sub(center);
+      const nComp = toRoot.dot(N);
+      const bComp = toRoot.dot(B);
+      const thetaInner = Math.atan2(bComp, nComp);
+      const [rx, rz] = evalColonSurfaceRadius(u, thetaInner, {
+        scale: 1.0,
+        haustraScale: 0.45,
+      });
+      const dirX = N.x * Math.cos(thetaInner) + B.x * Math.sin(thetaInner);
+      const dirY = N.y * Math.cos(thetaInner) + B.y * Math.sin(thetaInner);
+      const dirZ = N.z * Math.cos(thetaInner) + B.z * Math.sin(thetaInner);
+      const dist = Math.hypot(rx * Math.cos(thetaInner), rz * Math.sin(thetaInner)) + 0.0038;
+      vesselPts.push([center.x + dirX * dist, center.y + dirY * dist, center.z + dirZ * dist]);
+    }
+    const marginalVesselMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        vesselPts,
+        (t) => sampleStops([0.00095, 0.00115, 0.00105, 0.00080], t),
+        56,
+        6,
+        true
+      ),
+      vesselMat
+    );
+    marginalVesselMesh.name = 'colon-marginal-vessel';
+    marginalVesselMesh.renderOrder = 3;
+    g.add(marginalVesselMesh);
+    meshes.push(marginalVesselMesh);
 
     organsGroup.add(g);
-    registerOrgan('large_intestine', g, [colonMesh], { baseEmissive: 0.12, baseOpacity: 0.62 });
+    registerOrgan('large_intestine', g, meshes, {
+      baseEmissive: 0.12,
+      baseOpacity: 0.62,
+      maxOpacity: 0.86,
+      luoEmissive: 0.42,
+      belongEmissive: 0.92,
+    });
   }
 
   // --------------------------------------------------------------------------
