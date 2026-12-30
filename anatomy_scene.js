@@ -1168,21 +1168,576 @@ function buildOrgansAndZones() {
   }
 
   // --------------------------------------------------------------------------
-  // 14. 膀胱 (bladder)
+  // 14. 膀胱 (bladder) — 四面体様膀胱体・膀胱尖・尿膜管索・膀胱三角・壁内尿管接合・膀胱頸/尿道起始部
   // --------------------------------------------------------------------------
   {
     const anchor = ORGAN_ANCHORS.bladder;
     const g = new THREE.Group();
     g.name = 'organ-bladder';
-    const mat = makeOrganMaterial(anchor.color, { opacity: 0.76, emissiveIntensity: 0.16 });
 
-    const bladderMesh = new THREE.Mesh(new THREE.SphereGeometry(anchor.radius, 22, 16), mat);
-    bladderMesh.position.set(anchor.center[0], anchor.center[1], anchor.center[2]);
-    bladderMesh.scale.set(1.02, 0.88, 0.86);
-    g.add(bladderMesh);
+    const tagMat = (mat, emissiveScale, opacityScale) => {
+      mat.userData.emissiveScale = emissiveScale;
+      mat.userData.opacityScale = opacityScale;
+      return mat;
+    };
+
+    const detrusorMat = tagMat(
+      makeOrganMaterial(anchor.color, {
+        opacity: 0.56,
+        emissiveIntensity: 0.14,
+        roughness: 0.40,
+        metalness: 0.05,
+        depthWrite: false,
+      }),
+      0.82,
+      0.74
+    );
+    const lumenMat = tagMat(
+      makeOrganMaterial(0x93c5fd, {
+        opacity: 0.14,
+        emissiveIntensity: 0.08,
+        roughness: 0.25,
+        metalness: 0.0,
+        depthWrite: false,
+      }),
+      0.38,
+      0.22
+    );
+    const trigoneMat = tagMat(
+      makeOrganMaterial(0xbae6fd, {
+        opacity: 0.66,
+        emissiveIntensity: 0.16,
+        roughness: 0.34,
+        metalness: 0.04,
+        depthWrite: false,
+      }),
+      0.74,
+      0.86
+    );
+    const junctionMat = tagMat(
+      makeOrganMaterial(0x7dd3fc, {
+        opacity: 0.58,
+        emissiveIntensity: 0.13,
+        roughness: 0.38,
+        metalness: 0.05,
+        depthWrite: false,
+      }),
+      0.62,
+      0.78
+    );
+    const urethraMat = tagMat(
+      makeOrganMaterial(0x3b82f6, {
+        opacity: 0.56,
+        emissiveIntensity: 0.12,
+        roughness: 0.42,
+        metalness: 0.06,
+        depthWrite: false,
+      }),
+      0.56,
+      0.72
+    );
+    const ligamentMat = tagMat(
+      makeOrganMaterial(0x94a3b8, {
+        opacity: 0.36,
+        emissiveIntensity: 0.06,
+        roughness: 0.62,
+        metalness: 0.02,
+        depthWrite: false,
+      }),
+      0.34,
+      0.46
+    );
+    const vesselMat = tagMat(
+      makeOrganMaterial(0x60a5fa, {
+        opacity: 0.32,
+        emissiveIntensity: 0.08,
+        roughness: 0.44,
+        metalness: 0.06,
+        depthWrite: false,
+      }),
+      0.38,
+      0.44
+    );
+
+    /**
+     * 閉ロフト BufferGeometry を生成し、符号付き体積による外向き法線保証および
+     * 周方向シーム・両極点の法線平均化を行うヘルパー
+     */
+    const buildClosedBladderLoft = (uSegs, vSegs, samplePoint, southPole, northPole) => {
+      const cols = uSegs + 1;
+      const positions = [];
+      const uvs = [];
+      const indices = [];
+
+      // 南極 (row 0)
+      for (let s = 0; s <= uSegs; s++) {
+        positions.push(southPole[0], southPole[1], southPole[2]);
+        uvs.push(s / uSegs, 0);
+      }
+      // 中間リング (row 1..vSegs-1)
+      for (let r = 1; r < vSegs; r++) {
+        const v = r / vSegs;
+        for (let s = 0; s <= uSegs; s++) {
+          const u = s / uSegs;
+          const p = samplePoint(u, v);
+          positions.push(p[0], p[1], p[2]);
+          uvs.push(u, v);
+        }
+      }
+      // 北極 (row vSegs)
+      for (let s = 0; s <= uSegs; s++) {
+        positions.push(northPole[0], northPole[1], northPole[2]);
+        uvs.push(s / uSegs, 1);
+      }
+
+      for (let r = 0; r < vSegs; r++) {
+        for (let s = 0; s < uSegs; s++) {
+          const a = r * cols + s;
+          const b = (r + 1) * cols + s;
+          const c = (r + 1) * cols + (s + 1);
+          const d = r * cols + (s + 1);
+          if (r > 0) indices.push(a, d, b);
+          if (r < vSegs - 1) indices.push(b, d, c);
+        }
+      }
+
+      // 符号付き体積チェックで外向きワインディングを保証
+      let signedVol6 = 0;
+      for (let i = 0; i < indices.length; i += 3) {
+        const ia = indices[i] * 3;
+        const ib = indices[i + 1] * 3;
+        const ic = indices[i + 2] * 3;
+        const ax = positions[ia], ay = positions[ia + 1], az = positions[ia + 2];
+        const bx = positions[ib], by = positions[ib + 1], bz = positions[ib + 2];
+        const cx = positions[ic], cy = positions[ic + 1], cz = positions[ic + 2];
+        signedVol6 += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+      }
+      if (signedVol6 < 0) {
+        for (let i = 0; i < indices.length; i += 3) {
+          const tmp = indices[i + 1];
+          indices[i + 1] = indices[i + 2];
+          indices[i + 2] = tmp;
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+
+      // 周方向シーム法線の平均化
+      const nAttr = geo.attributes.normal;
+      for (let r = 1; r < vSegs; r++) {
+        const i0 = r * cols;
+        const i1 = r * cols + uSegs;
+        const nx = nAttr.getX(i0) + nAttr.getX(i1);
+        const ny = nAttr.getY(i0) + nAttr.getY(i1);
+        const nz = nAttr.getZ(i0) + nAttr.getZ(i1);
+        const len = Math.hypot(nx, ny, nz) || 1;
+        nAttr.setXYZ(i0, nx / len, ny / len, nz / len);
+        nAttr.setXYZ(i1, nx / len, ny / len, nz / len);
+      }
+      // 両極点の法線を平均化して極のピンチ継ぎ目を解消
+      for (const rowOffset of [0, vSegs * cols]) {
+        let nx = 0, ny = 0, nz = 0;
+        for (let s = 0; s < uSegs; s++) {
+          const idx = rowOffset + s;
+          nx += nAttr.getX(idx);
+          ny += nAttr.getY(idx);
+          nz += nAttr.getZ(idx);
+        }
+        const len = Math.hypot(nx, ny, nz) || 1;
+        nx /= len; ny /= len; nz /= len;
+        for (let s = 0; s <= uSegs; s++) {
+          nAttr.setXYZ(rowOffset + s, nx, ny, nz);
+        }
+      }
+      nAttr.needsUpdate = true;
+      return geo;
+    };
+
+    /**
+     * 膀胱体の解剖学的プロファイル（scaleFactor で内腔シェルにも共用）
+     * - 下端(v=0): 膀胱頸 (y=-0.062, z=0.0385)
+     * - 中部: 後面(膀胱底)がやや扁平・前下側面が恥骨後面に沿ってすぼまる丸みを帯びた逆三角錐形
+     * - 上部: 腹膜圧平を伴うドーム＋恥骨上縁方向へわずかに張り出す膀胱尖(apex)
+     * - ORGAN_ANCHORS.bladder.center ([0, -0.04, 0.045]) を確実に内包しつつ恥骨結合(z=0.070)手前に収める
+     */
+    const sampleBladderPoint = (u, v, scale = 1.0, detrusorAmp = 0.00050) => {
+      const phi = v * Math.PI;
+      const sinP = Math.sin(phi);
+      const theta = u * Math.PI * 2;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+
+      // 下端は膀胱頸へ滑らかに続く漏斗状の丸み、上端は穏やかなドーム
+      const profile = Math.pow(Math.max(0, sinP), 0.78);
+      const heightBias = 0.76 + 0.30 * Math.sin(v * Math.PI * 0.76);
+      const baseRx = 0.0308 * profile * heightBias;
+      // 恥骨結合内縁(z≈0.0674)と直腸前縁(z≈-0.0075)の双方に余裕を確保
+      const baseRzFront = 0.0224 * profile * (0.80 + 0.25 * Math.pow(v, 0.70));
+      const baseRzBack = 0.0230 * profile * (0.88 + 0.14 * Math.sin(v * Math.PI * 0.82));
+
+      let rx = baseRx;
+      let rz = sinT >= 0 ? baseRzFront : baseRzBack;
+
+      // 膀胱底（後面）をわずかに扁平にし、直腸膀胱窩側の平滑な面を表現
+      if (sinT < 0) {
+        const backFlat = 1.0 - 0.12 * Math.pow(-sinT, 2.2) * Math.sin(v * Math.PI);
+        rz *= backFlat;
+      }
+
+      // 前下側面（恥骨後面）を穏やかに三角形断面へ寄せる
+      if (sinT > 0) {
+        const frontTri = Math.pow(sinT, 1.5) * (1.0 - 0.08 * Math.abs(cosT));
+        const neckPinch = 1.0 - 0.10 * (1.0 - v) * (1.0 - v);
+        rz *= (0.95 + 0.05 * frontTri) * neckPinch;
+      }
+
+      // 左右尿管流入部（後上外側壁）のごく浅い肩状膨隆
+      const ureterBand = Math.exp(-Math.pow((v - 0.66) / 0.14, 2));
+      const ureterSide = Math.exp(-Math.pow((Math.abs(cosT) - 0.68) / 0.24, 2));
+      const ureterBack = Math.max(0, -sinT - 0.15);
+      const ureterBump = 0.0020 * ureterBand * ureterSide * ureterBack;
+
+      // 前上部の膀胱尖（apex）を恥骨上縁方向へ穏やかに前方突出
+      const apexBand = Math.exp(-Math.pow((v - 0.78) / 0.16, 2));
+      const apexFront = Math.pow(Math.max(0, sinT), 2.2) * Math.exp(-Math.pow(cosT / 0.46, 2));
+      const apexPullZ = 0.0046 * apexBand * apexFront;
+      const apexPullY = 0.0020 * apexBand * apexFront;
+
+      // 排尿筋束（detrusor）の微細な立体うねり
+      const detrusorRipple =
+        detrusorAmp *
+        profile *
+        (0.6 * Math.sin(theta * 6 + v * 5.0) + 0.4 * Math.sin(theta * 4 - v * 6.5));
+
+      const x = (rx + ureterBump * 0.72 + detrusorRipple) * cosT;
+      const zLocal = (rz + ureterBump * 0.58 + detrusorRipple * 0.85) * sinT + apexPullZ;
+
+      // 中心線（膀胱頸から膀胱上面・膀胱尖へ向かう緩やかな前上傾）
+      const centerZ = 0.0385 + 0.0036 * Math.pow(v, 1.30) + 0.0018 * Math.sin(v * Math.PI);
+      const yBase = -0.0620 + 0.0510 * Math.pow(v, 0.94) + apexPullY;
+      // 腹膜に覆われた膀胱上面の緩やかな圧平（dome）
+      const domeFlatten = v > 0.72 ? -0.0042 * Math.pow((v - 0.72) / 0.28, 1.8) * (1.0 - 0.35 * apexFront) : 0;
+
+      const py = yBase + domeFlatten;
+      const pz = centerZ + zLocal;
+      if (scale === 1.0) {
+        return [x, py, pz];
+      }
+      // 重心からの均一縮小により内腔シェルを常に膀胱体内部へ完全収納
+      const cx = 0.0;
+      const cy = -0.0380;
+      const cz = 0.0410;
+      return [
+        cx + (x - cx) * scale,
+        cy + (py - cy) * scale,
+        cz + (pz - cz) * scale,
+      ];
+    };
+
+    const meshes = [];
+    const bodySouthPole = [0, -0.0620, 0.0385];
+    const bodyNorthPole = [0, -0.0152, 0.0421];
+
+    // 1. 外側排尿筋シェル（膀胱体）
+    const bodyGeo = buildClosedBladderLoft(
+      36,
+      26,
+      (u, v) => sampleBladderPoint(u, v, 1.0, 0.00050),
+      bodySouthPole,
+      bodyNorthPole
+    );
+    const bodyMesh = new THREE.Mesh(bodyGeo, detrusorMat);
+    bodyMesh.name = 'bladder-body-detrusor';
+    bodyMesh.renderOrder = 2;
+    g.add(bodyMesh);
+    meshes.push(bodyMesh);
+
+    // 2. 半透明内腔コア（筋層厚みと内部の膀胱三角の対比を強調）
+    const lumenScale = 0.78;
+    const lumenCenter = [0.0, -0.0380, 0.0410];
+    const scalePole = (p) => [
+      lumenCenter[0] + (p[0] - lumenCenter[0]) * lumenScale,
+      lumenCenter[1] + (p[1] - lumenCenter[1]) * lumenScale,
+      lumenCenter[2] + (p[2] - lumenCenter[2]) * lumenScale,
+    ];
+    const lumenGeo = buildClosedBladderLoft(
+      24,
+      18,
+      (u, v) => sampleBladderPoint(u, v, lumenScale, 0.0),
+      scalePole(bodySouthPole),
+      scalePole(bodyNorthPole)
+    );
+    const lumenMesh = new THREE.Mesh(lumenGeo, lumenMat);
+    lumenMesh.name = 'bladder-lumen-shell';
+    lumenMesh.renderOrder = 1;
+    g.add(lumenMesh);
+    meshes.push(lumenMesh);
+
+    // 3. 膀胱三角（平滑三角プレート）＋尿管間ヒダ（Mercier's bar）＋左右尿管口
+    const trigoneTopL = [0.0122, -0.0298, 0.0268];
+    const trigoneTopR = [-0.0122, -0.0298, 0.0268];
+    const trigoneApex = [0.0, -0.0540, 0.0365];
+    const trigoneGeo = (() => {
+      const rows = 8;
+      const thick = 0.0018;
+      const pos = [];
+      const uvs = [];
+      const idx = [];
+      const ringStarts = [];
+
+      const evalTrig = (s, t, zOff) => {
+        // s: 0 (top edge) -> 1 (inferior apex), t: 0 (R) -> 1 (L)
+        const halfW = (1 - s) * trigoneTopL[0];
+        const x = (t * 2 - 1) * halfW;
+        const y = THREE.MathUtils.lerp(trigoneTopL[1], trigoneApex[1], s);
+        // 膀胱底内面に沿ったわずかな後方湾曲
+        const bow = Math.sin(s * Math.PI) * (1 - Math.abs(t * 2 - 1) * 0.45) * -0.0018;
+        const z = THREE.MathUtils.lerp(trigoneTopL[2], trigoneApex[2], s) + bow + zOff;
+        return [x, y, z];
+      };
+
+      // 前面(内腔側)と後面(筋壁側)の2層グリッド
+      for (const layer of [0, 1]) {
+        const zOff = layer === 0 ? thick * 0.5 : -thick * 0.5;
+        ringStarts.push(pos.length / 3);
+        for (let r = 0; r <= rows; r++) {
+          const s = r / rows;
+          const segs = Math.max(1, rows - r);
+          for (let c = 0; c <= segs; c++) {
+            const t = c / segs;
+            const p = evalTrig(s, t, zOff);
+            pos.push(p[0], p[1], p[2]);
+            uvs.push(t, 1 - s);
+          }
+        }
+      }
+
+      const rowOffsets = (base) => {
+        const offs = [];
+        let cur = base;
+        for (let r = 0; r <= rows; r++) {
+          offs.push(cur);
+          cur += Math.max(1, rows - r) + 1;
+        }
+        return offs;
+      };
+      const fOff = rowOffsets(ringStarts[0]);
+      const bOff = rowOffsets(ringStarts[1]);
+
+      // 前後面トライアングル
+      for (let r = 0; r < rows; r++) {
+        const topSegs = rows - r;
+        for (let c = 0; c < topSegs; c++) {
+          const fa = fOff[r] + c;
+          const fb = fOff[r] + c + 1;
+          const fc = fOff[r + 1] + c;
+          idx.push(fa, fc, fb);
+          const ba = bOff[r] + c;
+          const bb = bOff[r] + c + 1;
+          const bc = bOff[r + 1] + c;
+          idx.push(ba, bb, bc);
+          if (c < topSegs - 1) {
+            const fd = fOff[r + 1] + c + 1;
+            idx.push(fb, fc, fd);
+            const bd = bOff[r + 1] + c + 1;
+            idx.push(bb, bd, bc);
+          }
+        }
+      }
+      // 上辺（尿管間ヒダ側）
+      for (let c = 0; c < rows; c++) {
+        idx.push(fOff[0] + c, fOff[0] + c + 1, bOff[0] + c);
+        idx.push(bOff[0] + c, fOff[0] + c + 1, bOff[0] + c + 1);
+      }
+      // 右側縁・左側縁
+      for (let r = 0; r < rows; r++) {
+        idx.push(fOff[r], bOff[r], fOff[r + 1]);
+        idx.push(bOff[r], bOff[r + 1], fOff[r + 1]);
+        const rLen = rows - r;
+        const nLen = Math.max(1, rows - r - 1);
+        idx.push(fOff[r] + rLen, fOff[r + 1] + nLen, bOff[r] + rLen);
+        idx.push(bOff[r] + rLen, fOff[r + 1] + nLen, bOff[r + 1] + nLen);
+      }
+
+      // 符号付き体積チェック
+      let signedVol6 = 0;
+      for (let i = 0; i < idx.length; i += 3) {
+        const ia = idx[i] * 3, ib = idx[i + 1] * 3, ic = idx[i + 2] * 3;
+        signedVol6 +=
+          pos[ia] * (pos[ib + 1] * pos[ic + 2] - pos[ib + 2] * pos[ic + 1]) +
+          pos[ia + 1] * (pos[ib + 2] * pos[ic] - pos[ib] * pos[ic + 2]) +
+          pos[ia + 2] * (pos[ib] * pos[ic + 1] - pos[ib + 1] * pos[ic]);
+      }
+      if (signedVol6 < 0) {
+        for (let i = 0; i < idx.length; i += 3) {
+          const tmp = idx[i + 1];
+          idx[i + 1] = idx[i + 2];
+          idx[i + 2] = tmp;
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      return geo;
+    })();
+    const trigoneMesh = new THREE.Mesh(trigoneGeo, trigoneMat);
+    trigoneMesh.name = 'bladder-trigone';
+    trigoneMesh.renderOrder = 1;
+    g.add(trigoneMesh);
+    meshes.push(trigoneMesh);
+
+    // 尿管間ヒダ（左右尿管口を結ぶ平滑な弧状隆起）
+    const interuretericMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          trigoneTopR,
+          [-0.0055, -0.0308, 0.0258],
+          [0.0, -0.0312, 0.0255],
+          [0.0055, -0.0308, 0.0258],
+          trigoneTopL,
+        ],
+        (t) => sampleStops([0.0014, 0.0011, 0.0010, 0.0011, 0.0014], t),
+        16,
+        8,
+        true
+      ),
+      trigoneMat
+    );
+    interuretericMesh.name = 'bladder-interureteric-fold';
+    interuretericMesh.renderOrder = 1;
+    g.add(interuretericMesh);
+    meshes.push(interuretericMesh);
+
+    // 4. 左右尿管流入部（既存尿管終端 [±0.020, -0.025, 0.034] → 壁内斜走 → 尿管口）
+    for (const side of [1, -1]) {
+      const sideTag = side > 0 ? 'L' : 'R';
+      const junctionMesh = new THREE.Mesh(
+        createTaperedTubeGeometry(
+          [
+            [side * 0.0200, -0.0250, 0.0340],
+            [side * 0.0178, -0.0266, 0.0308],
+            [side * 0.0148, -0.0285, 0.0282],
+            [side * 0.0122, -0.0298, 0.0268],
+          ],
+          (t) => sampleStops([0.0033, 0.0038, 0.0029, 0.0019], t),
+          14,
+          10,
+          true
+        ),
+        junctionMat
+      );
+      junctionMesh.name = `bladder-ureter-junction-${sideTag}`;
+      junctionMesh.renderOrder = 2;
+      g.add(junctionMesh);
+      meshes.push(junctionMesh);
+
+      const orificeMesh = new THREE.Mesh(new THREE.TorusGeometry(0.0017, 0.0006, 6, 12), trigoneMat);
+      orificeMesh.name = `bladder-ureteral-orifice-${sideTag}`;
+      orificeMesh.position.set(side * 0.0122, -0.0298, 0.0273);
+      orificeMesh.rotation.set(0.28, side * -0.45, 0);
+      orificeMesh.scale.set(1.25, 0.72, 1.0);
+      orificeMesh.renderOrder = 1;
+      g.add(orificeMesh);
+      meshes.push(orificeMesh);
+    }
+
+    // 5. 膀胱頸・内尿道括約筋リング・尿道起始部（膀胱底内側から段差なく連続）
+    const urethraMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [0.0, -0.0568, 0.0382],
+          [0.0, -0.0628, 0.0390],
+          [0.0, -0.0728, 0.0408],
+          [0.0, -0.0845, 0.0434],
+        ],
+        (t) => sampleStops([0.0056, 0.0049, 0.0041, 0.0033], t),
+        18,
+        14,
+        true
+      ),
+      urethraMat
+    );
+    urethraMesh.name = 'bladder-neck-urethra';
+    urethraMesh.renderOrder = 1;
+    g.add(urethraMesh);
+    meshes.push(urethraMesh);
+
+    const sphincterRing = new THREE.Mesh(new THREE.TorusGeometry(0.0050, 0.0009, 8, 20), urethraMat);
+    sphincterRing.name = 'bladder-internal-sphincter';
+    sphincterRing.position.set(0.0, -0.0646, 0.0393);
+    sphincterRing.rotation.x = Math.PI * 0.5 + 0.16;
+    sphincterRing.renderOrder = 2;
+    g.add(sphincterRing);
+    meshes.push(sphincterRing);
+
+    // 6. 正中臍索（尿膜管索）— 膀胱尖表面から前腹壁内面方向へ滑らかに連続
+    const apexStart = sampleBladderPoint(0.25, 0.80, 1.0, 0.0);
+    const urachusMesh = new THREE.Mesh(
+      createTaperedTubeGeometry(
+        [
+          [apexStart[0], apexStart[1] - 0.0018, apexStart[2] - 0.0020],
+          [0.0, -0.0115, 0.0652],
+          [0.0, 0.0020, 0.0706],
+          [0.0, 0.0145, 0.0742],
+        ],
+        (t) => sampleStops([0.0024, 0.0014, 0.0010, 0.0007], t),
+        14,
+        8,
+        true
+      ),
+      ligamentMat
+    );
+    urachusMesh.name = 'bladder-urachus-ligament';
+    urachusMesh.renderOrder = 2;
+    g.add(urachusMesh);
+    meshes.push(urachusMesh);
+
+    // 7. 膀胱表面に密着させた左右外側膀胱静脈走行（sampleBladderPoint 参照で浮きゼロ）
+    for (const side of [1, -1]) {
+      const sideTag = side > 0 ? 'L' : 'R';
+      const uStops = side > 0 ? [0.22, 0.14, 0.06, 0.01, -0.06] : [0.28, 0.36, 0.44, 0.49, 0.56];
+      const vStops = [0.76, 0.62, 0.46, 0.30, 0.16];
+      const veinPts = uStops.map((uVal, i) => {
+        const uNorm = ((uVal % 1) + 1) % 1;
+        const p = sampleBladderPoint(uNorm, vStops[i], 1.0, 0.00050);
+        // 表面から +0.45mm 外側へオフセットして Z-fighting と埋没を同時回避
+        const dx = p[0];
+        const dy = p[1] + 0.0380;
+        const dz = p[2] - 0.0410;
+        const len = Math.hypot(dx, dy, dz) || 1;
+        return [p[0] + (dx / len) * 0.00045, p[1] + (dy / len) * 0.00045, p[2] + (dz / len) * 0.00045];
+      });
+      const veinMesh = new THREE.Mesh(
+        createTaperedTubeGeometry(
+          veinPts,
+          (t) => sampleStops([0.00050, 0.00078, 0.00088, 0.00072, 0.00052], t),
+          18,
+          6,
+          true
+        ),
+        vesselMat
+      );
+      veinMesh.name = `bladder-vesical-vein-${sideTag}`;
+      veinMesh.renderOrder = 3;
+      g.add(veinMesh);
+      meshes.push(veinMesh);
+    }
 
     organsGroup.add(g);
-    registerOrgan('bladder', g, [bladderMesh], { baseEmissive: 0.16, baseOpacity: 0.76 });
+    registerOrgan('bladder', g, meshes, {
+      baseEmissive: 0.14,
+      baseOpacity: 0.58,
+      maxOpacity: 0.90,
+      luoEmissive: 0.44,
+      belongEmissive: 1.12,
+    });
   }
 
   // --------------------------------------------------------------------------
@@ -1712,14 +2267,20 @@ export class AnatomyScene {
       }
 
       for (const mat of entry.materials) {
+        const eScale = mat.userData?.emissiveScale ?? 1.0;
+        const oScale = mat.userData?.opacityScale ?? 1.0;
         if (typeof mat.emissiveIntensity === 'number') {
-          mat.emissiveIntensity = THREE.MathUtils.lerp(mat.emissiveIntensity, targetEmissive, Math.min(1, dt * 8));
+          mat.emissiveIntensity = THREE.MathUtils.lerp(
+            mat.emissiveIntensity,
+            targetEmissive * eScale,
+            Math.min(1, dt * 8)
+          );
         }
         if (typeof mat.opacity === 'number') {
           const isShell = entry.id.startsWith('sanjiao_') && mat === entry.meshes[0]?.material;
           const desiredOp = isShell
             ? (entry.targetMode === 'none' ? 0.05 : entry.targetMode === 'belong' ? 0.18 : 0.11)
-            : targetOpacity;
+            : targetOpacity * oScale;
           mat.opacity = THREE.MathUtils.lerp(mat.opacity, desiredOp, Math.min(1, dt * 8));
         }
       }
