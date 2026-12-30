@@ -250,6 +250,208 @@ function sampleStops(stops, t) {
   return THREE.MathUtils.lerp(a, b, frac);
 }
 
+/**
+ * 解剖学的座標系（外側/内側・前面/後面）に整列した連続スウィープロフトを生成する
+ * - プリミティブ球の関節結合を撤廃し、筋腹・骨隆起・くびれを非対称断面で一体彫刻する
+ * - 端部は滑らかなコサイン・ドームキャップで閉じ、法線の急変による不要な輪郭線を抑制する
+ * - 符号付き体積チェック＋シーム／両極法線平均化により外向き連続法線を保証する
+ * @param {Array<[number, number, number]>} controlPoints
+ * @param {(t:number, cosT:number, sinT:number) => [number, number]} sampleSection  [localLatMed, localAntPost]
+ * @param {object} [options]
+ * @returns {THREE.BufferGeometry}
+ */
+function createAnatomicalLimbGeometry(controlPoints, sampleSection, options = {}) {
+  const {
+    tubularSegments = 56,
+    radialSegments = 32,
+    lateralSign = 1,
+    anteriorRef = [0, 0, 1],
+    proximalCapRings = 7,
+    proximalCapLength = 0.026,
+    proximalPoleOffset = [0, 0, 0],
+    distalCapRings = 3,
+    distalCapLength = 0.0055,
+    distalPoleOffset = [0, 0, 0],
+  } = options;
+
+  const curve = new THREE.CatmullRomCurve3(
+    controlPoints.map((p) => new THREE.Vector3(p[0], p[1], p[2])),
+    false,
+    'catmullrom',
+    0.5
+  );
+
+  const antVec = new THREE.Vector3(anteriorRef[0], anteriorRef[1], anteriorRef[2]).normalize();
+  const buildFrame = (t) => {
+    const T = curve.getTangentAt(t).normalize();
+    const B = antVec.clone().addScaledVector(T, -antVec.dot(T));
+    if (B.lengthSq() < 1e-6) {
+      B.set(1, 0, 0).addScaledVector(T, -T.x);
+    }
+    B.normalize();
+    const N = new THREE.Vector3().crossVectors(B, T).normalize();
+    // cosT = +1 が常に身体外側（lateralSign * +X）を向くように安定化
+    if (N.x * lateralSign < 0) {
+      N.negate();
+    }
+    return { center: curve.getPointAt(t), T, N, B };
+  };
+
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+  const cols = radialSegments + 1;
+  let ringCount = 0;
+
+  const pushPole = (p, vCoord) => {
+    for (let j = 0; j <= radialSegments; j++) {
+      positions.push(p.x, p.y, p.z);
+      uvs.push(j / radialSegments, vCoord);
+    }
+    ringCount++;
+  };
+
+  const pushRing = (center, N, B, tSample, scale, vCoord) => {
+    for (let j = 0; j <= radialSegments; j++) {
+      const u = j / radialSegments;
+      const theta = u * Math.PI * 2;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+      const [localN, localB] = sampleSection(tSample, cosT, sinT);
+      positions.push(
+        center.x + (N.x * localN + B.x * localB) * scale,
+        center.y + (N.y * localN + B.y * localB) * scale,
+        center.z + (N.z * localN + B.z * localB) * scale
+      );
+      uvs.push(u, vCoord);
+    }
+    ringCount++;
+  };
+
+  // 近位ドームキャップ（肩峰〜三角筋頭などを丸く閉じる）
+  const pFrame = buildFrame(0);
+  const pPoleOff = new THREE.Vector3(proximalPoleOffset[0], proximalPoleOffset[1], proximalPoleOffset[2]);
+  if (proximalCapRings > 0) {
+    const pole = pFrame.center
+      .clone()
+      .addScaledVector(pFrame.T, -proximalCapLength)
+      .add(pPoleOff);
+    pushPole(pole, 0);
+    for (let k = proximalCapRings - 1; k >= 1; k--) {
+      const phi = (k / proximalCapRings) * (Math.PI * 0.5);
+      const sinP = Math.sin(phi);
+      const scale = Math.pow(Math.max(0, Math.cos(phi)), 0.88);
+      const c = pFrame.center
+        .clone()
+        .addScaledVector(pFrame.T, -proximalCapLength * sinP)
+        .addScaledVector(pPoleOff, Math.pow(sinP, 1.35));
+      pushRing(c, pFrame.N, pFrame.B, 0, scale, 0.04 * (1 - k / proximalCapRings));
+    }
+  }
+
+  // 主幹リング
+  for (let i = 0; i <= tubularSegments; i++) {
+    const t = i / tubularSegments;
+    const frame = buildFrame(t);
+    pushRing(frame.center, frame.N, frame.B, t, 1.0, 0.04 + 0.92 * t);
+  }
+
+  // 遠位ドームキャップ（手関節などを滑らかに閉じて切れ目を抑制）
+  const dFrame = buildFrame(1);
+  const dPoleOff = new THREE.Vector3(distalPoleOffset[0], distalPoleOffset[1], distalPoleOffset[2]);
+  if (distalCapRings > 0) {
+    for (let k = 1; k < distalCapRings; k++) {
+      const phi = (k / distalCapRings) * (Math.PI * 0.5);
+      const sinP = Math.sin(phi);
+      const scale = Math.pow(Math.max(0, Math.cos(phi)), 0.85);
+      const c = dFrame.center
+        .clone()
+        .addScaledVector(dFrame.T, distalCapLength * sinP)
+        .addScaledVector(dPoleOff, Math.pow(sinP, 1.25));
+      pushRing(c, dFrame.N, dFrame.B, 1, scale, 0.96 + 0.04 * (k / distalCapRings));
+    }
+    const pole = dFrame.center
+      .clone()
+      .addScaledVector(dFrame.T, distalCapLength)
+      .add(dPoleOff);
+    pushPole(pole, 1);
+  }
+
+  for (let r = 0; r < ringCount - 1; r++) {
+    const isStartPole = proximalCapRings > 0 && r === 0;
+    const isEndPole = distalCapRings > 0 && r === ringCount - 2;
+    for (let s = 0; s < radialSegments; s++) {
+      const a = r * cols + s;
+      const b = (r + 1) * cols + s;
+      const c = (r + 1) * cols + (s + 1);
+      const d = r * cols + (s + 1);
+      if (!isStartPole) indices.push(a, d, b);
+      if (!isEndPole) indices.push(b, d, c);
+    }
+  }
+
+  // 符号付き体積チェックで外向きワインディングを保証
+  let signedVol6 = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const ia = indices[i] * 3;
+    const ib = indices[i + 1] * 3;
+    const ic = indices[i + 2] * 3;
+    const ax = positions[ia], ay = positions[ia + 1], az = positions[ia + 2];
+    const bx = positions[ib], by = positions[ib + 1], bz = positions[ib + 2];
+    const cx = positions[ic], cy = positions[ic + 1], cz = positions[ic + 2];
+    signedVol6 += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+  }
+  if (signedVol6 < 0) {
+    for (let i = 0; i < indices.length; i += 3) {
+      const tmp = indices[i + 1];
+      indices[i + 1] = indices[i + 2];
+      indices[i + 2] = tmp;
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  // 周方向シームの法線平均化
+  const nAttr = geo.attributes.normal;
+  const firstInterior = proximalCapRings > 0 ? 1 : 0;
+  const lastInterior = distalCapRings > 0 ? ringCount - 2 : ringCount - 1;
+  for (let r = firstInterior; r <= lastInterior; r++) {
+    const i0 = r * cols;
+    const i1 = r * cols + radialSegments;
+    const nx = nAttr.getX(i0) + nAttr.getX(i1);
+    const ny = nAttr.getY(i0) + nAttr.getY(i1);
+    const nz = nAttr.getZ(i0) + nAttr.getZ(i1);
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nAttr.setXYZ(i0, nx / len, ny / len, nz / len);
+    nAttr.setXYZ(i1, nx / len, ny / len, nz / len);
+  }
+
+  // 両極点の法線平均化（極のピンチ継ぎ目を解消）
+  const poleRows = [];
+  if (proximalCapRings > 0) poleRows.push(0);
+  if (distalCapRings > 0) poleRows.push((ringCount - 1) * cols);
+  for (const rowOffset of poleRows) {
+    let nx = 0, ny = 0, nz = 0;
+    for (let s = 0; s < radialSegments; s++) {
+      const idx = rowOffset + s;
+      nx += nAttr.getX(idx);
+      ny += nAttr.getY(idx);
+      nz += nAttr.getZ(idx);
+    }
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len; ny /= len; nz /= len;
+    for (let s = 0; s <= radialSegments; s++) {
+      nAttr.setXYZ(rowOffset + s, nx, ny, nz);
+    }
+  }
+  nAttr.needsUpdate = true;
+  return geo;
+}
+
 // ============================================================================
 // ガラス／レントゲン調 半透明人体シルエット構築
 // ============================================================================
@@ -381,36 +583,96 @@ function buildHumanSilhouette(xrayMat) {
   }
 
   // 3. 左右上肢（三角筋・上腕・肘・前腕・手掌・母指球・5指 — 解剖学的正位: 手掌は+Z向き）
-  for (const side of [1, -1]) {
-    // 肩峰〜三角筋の自然な接続ボリューム
-    const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.050, 18, 14), xrayMat);
-    deltoid.scale.set(0.96, 1.12, 0.88);
-    deltoid.position.set(side * 0.178, 0.502, 0.004);
-    deltoid.rotation.z = side * -0.25;
-    group.add(deltoid);
+  const gauss = (val, mu, sigma) => Math.exp(-Math.pow((val - mu) / sigma, 2));
 
+  for (const side of [1, -1]) {
+    // HB-01: deltoid の SphereGeometry を完全撤廃し、肩峰〜三角筋〜上腕〜肘〜前腕〜手関節を
+    // 単一の連続非対称ロフト曲面として一体彫刻する
     const armPoints = [
-      [side * 0.168, 0.514, 0.005], // 肩峰・三角筋上部
-      [side * 0.206, 0.455, 0.010], // 三角筋遠位
-      [side * 0.238, 0.375, 0.015], // 上腕二頭筋・三頭筋腹
-      [side * 0.266, 0.285, 0.017], // 上腕遠位
-      [side * 0.285, 0.220, 0.018], // 肘関節
-      [side * 0.298, 0.155, 0.019], // 前腕近位膨隆（腕橈骨筋）
-      [side * 0.308, 0.075, 0.021], // 前腕遠位
-      [side * 0.315, -0.015, 0.022], // 手関節
+      [side * 0.174, 0.514, 0.002], // 肩峰下〜三角筋上部起始
+      [side * 0.200, 0.464, 0.007], // 三角筋外側腹ピーク
+      [side * 0.232, 0.388, 0.013], // 三角筋停止・上腕近位
+      [side * 0.262, 0.298, 0.016], // 上腕二頭筋・三頭筋遠位
+      [side * 0.283, 0.220, 0.017], // 肘関節（上顆・肘窩・肘頭）
+      [side * 0.298, 0.154, 0.019], // 前腕近位（腕橈骨筋・屈筋膨隆）
+      [side * 0.308, 0.075, 0.021], // 前腕遠位テーパー
+      [side * 0.315, -0.015, 0.022], // 手関節（橈骨・尺骨茎状突起）
     ];
-    const armRadii = [
-      [0.045, 0.043],
-      [0.041, 0.040],
-      [0.039, 0.038],
-      [0.034, 0.033],
-      [0.031, 0.029],
-      [0.034, 0.029],
-      [0.027, 0.022],
-      [0.025, 0.016],
-    ];
+
+    // [外側rxLat, 内側rxMed, 前面rzAnt, 後面rzPost]
+    const armLatStops = [0.029, 0.044, 0.036, 0.034, 0.034, 0.036, 0.028, 0.025];
+    const armMedStops = [0.017, 0.029, 0.033, 0.030, 0.032, 0.031, 0.025, 0.0235];
+    const armAntStops = [0.028, 0.039, 0.038, 0.032, 0.027, 0.028, 0.021, 0.015];
+    const armPostStops = [0.030, 0.040, 0.037, 0.031, 0.029, 0.028, 0.021, 0.015];
+
+    const sampleArmSection = (t, cosT, sinT) => {
+      const rxLat = sampleStops(armLatStops, t);
+      const rxMed = sampleStops(armMedStops, t);
+      const rzAnt = sampleStops(armAntStops, t);
+      const rzPost = sampleStops(armPostStops, t);
+
+      // 非対称ベース楕円（肩内側の肺・胸郭への不要な球状貫通を抑える）
+      const latBlend = THREE.MathUtils.smoothstep(cosT, -0.35, 0.35);
+      const antBlend = THREE.MathUtils.smoothstep(sinT, -0.35, 0.35);
+      const baseRx = THREE.MathUtils.lerp(rxMed, rxLat, latBlend);
+      const baseRz = THREE.MathUtils.lerp(rzPost, rzAnt, antBlend);
+
+      let nPos = cosT * baseRx;
+      let bPos = sinT * baseRz;
+      let radialDelta = 0;
+
+      // 三角筋（外側頭・前部・後部のティアドロップ隆起と停止部くびれ）
+      const deltLatEnv = gauss(t, 0.128, 0.108);
+      radialDelta += 0.0056 * deltLatEnv * Math.pow(Math.max(0, cosT), 1.35);
+      radialDelta += 0.0028 * gauss(t, 0.098, 0.088) * Math.max(0, sinT) * Math.max(0, cosT + 0.30);
+      radialDelta += 0.0030 * gauss(t, 0.108, 0.098) * Math.max(0, -sinT) * Math.max(0, cosT + 0.35);
+      radialDelta -= 0.0032 * gauss(t, 0.268, 0.056) * Math.pow(Math.max(0, cosT), 1.7);
+
+      // 上腕二頭筋（前面やや内側寄り）・上腕三頭筋（後面やや近位）
+      radialDelta += 0.0062 * gauss(t, 0.355, 0.102) * Math.pow(Math.max(0, sinT), 1.65) * Math.exp(-Math.pow((cosT + 0.08) / 0.74, 2));
+      radialDelta += 0.0066 * gauss(t, 0.295, 0.112) * Math.pow(Math.max(0, -sinT), 1.5) * Math.exp(-Math.pow((cosT - 0.05) / 0.80, 2));
+      // 内側・外側二頭筋溝（陰影の縦ライン）
+      radialDelta -= 0.0018 * gauss(t, 0.365, 0.105) * Math.exp(-Math.pow(sinT / 0.30, 2)) * Math.pow(Math.abs(cosT), 2.4);
+
+      // 肘関節：内側・外側上顆の張り、肘窩のくぼみ、肘頭の立体感
+      const epicEnv = gauss(t, 0.545, 0.036);
+      radialDelta += 0.0036 * epicEnv * Math.pow(Math.max(0, -cosT), 2.2);
+      radialDelta += 0.0025 * epicEnv * Math.pow(Math.max(0, cosT), 2.2);
+      radialDelta -= 0.0038 * gauss(t, 0.545, 0.042) * Math.pow(Math.max(0, sinT), 1.9) * Math.exp(-Math.pow(cosT / 0.65, 2));
+      radialDelta += 0.0060 * gauss(t, 0.558, 0.029) * Math.pow(Math.max(0, -sinT), 2.4) * Math.exp(-Math.pow(cosT / 0.44, 2));
+
+      // 前腕：腕橈骨筋の膨隆（肘直下からのS字シルエット）・屈筋群・背側平坦化
+      radialDelta += 0.0082 * gauss(t, 0.648, 0.088) * Math.pow(Math.max(0, cosT), 1.25) * Math.exp(-Math.pow((sinT - 0.28) / 0.84, 2));
+      radialDelta += 0.0050 * gauss(t, 0.668, 0.092) * Math.pow(Math.max(0, sinT), 1.5) * Math.exp(-Math.pow((cosT + 0.34) / 0.72, 2));
+      radialDelta -= 0.0016 * gauss(t, 0.79, 0.135) * Math.pow(Math.max(0, -sinT), 2.0);
+      // 手関節直前の引き締まりと橈尺骨茎状突起ヒント
+      radialDelta -= 0.0012 * gauss(t, 0.94, 0.036);
+      radialDelta += 0.0014 * gauss(t, 0.985, 0.022) * Math.pow(Math.abs(cosT), 2.2);
+
+      // 内側軸・前面軸方向へ滑らかに加算（極端な自己交差を防止）
+      const safeDelta = Math.max(-0.008, radialDelta);
+      nPos += cosT * safeDelta;
+      bPos += sinT * safeDelta;
+
+      // 腋窩の引き締まり（内側上部を胸郭壁に自然に逃がす）
+      const axillaHollow = gauss(t, 0.12, 0.065) * Math.pow(Math.max(0, -cosT), 1.8);
+      nPos += axillaHollow * 0.0035;
+
+      return [nPos, bPos];
+    };
+
     const armMesh = new THREE.Mesh(
-      createTaperedTubeGeometry(armPoints, (t) => sampleStops(armRadii, t), 36, 22, true),
+      createAnatomicalLimbGeometry(armPoints, sampleArmSection, {
+        tubularSegments: 64,
+        radialSegments: 36,
+        lateralSign: side,
+        anteriorRef: [0, 0, 1],
+        proximalCapRings: 9,
+        proximalCapLength: 0.038,
+        proximalPoleOffset: [side * -0.010, 0.002, -0.002],
+        distalCapRings: 4,
+        distalCapLength: 0.007,
+      }),
       xrayMat
     );
     armMesh.name = `silhouette-arm-${side > 0 ? 'L' : 'R'}`;
