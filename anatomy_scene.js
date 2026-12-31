@@ -456,40 +456,318 @@ function buildHumanSilhouette(xrayMat) {
     }
   }
 
-  // 4. 左右下肢（股関節・大腿四頭筋・膝蓋・腓腹筋・内/外果・足部アーチ）
+  // 4. 左右下肢（脱プリミティブ連続ロフト: 股関節〜大腿四頭筋/ハムストリング〜膝蓋骨・膝窩〜下腿三頭筋/脛骨前縁/アキレス腱〜内外果・足関節）
+  const createAnatomicalLowerLimbGeometry = (side) => {
+    const uSegs = 42;
+    const proxCapRows = 8;
+    const shaftRows = 58;
+    const distCapRows = 6;
+    const vSegs = proxCapRows + shaftRows + distCapRows;
+    const cols = uSegs + 1;
+
+    // 単調3次エルミート補間（Fritsch-Carlson）で断面パラメータのオーバーシュートを防止
+    const makeMonotoneSampler = (stations, key) => {
+      const n = stations.length;
+      const ys = stations.map((st) => st.y);
+      const vs = stations.map((st) => st[key]);
+      const d = new Array(n - 1);
+      for (let i = 0; i < n - 1; i++) {
+        d[i] = (vs[i + 1] - vs[i]) / (ys[i + 1] - ys[i]);
+      }
+      const m = new Array(n).fill(0);
+      m[0] = d[0];
+      m[n - 1] = d[n - 2];
+      for (let i = 1; i < n - 1; i++) {
+        m[i] = d[i - 1] * d[i] > 0 ? (d[i - 1] + d[i]) * 0.5 : 0;
+      }
+      for (let i = 0; i < n - 1; i++) {
+        if (Math.abs(d[i]) < 1e-12) {
+          m[i] = 0;
+          m[i + 1] = 0;
+        } else {
+          const a = m[i] / d[i];
+          const b = m[i + 1] / d[i];
+          const h2 = a * a + b * b;
+          if (h2 > 9) {
+            const tau = 3 / Math.sqrt(h2);
+            m[i] = tau * a * d[i];
+            m[i + 1] = tau * b * d[i];
+          }
+        }
+      }
+      return (yVal) => {
+        if (yVal >= ys[0]) return vs[0];
+        if (yVal <= ys[n - 1]) return vs[n - 1];
+        let lo = 0;
+        while (lo < n - 2 && yVal < ys[lo + 1]) lo++;
+        const h = ys[lo + 1] - ys[lo];
+        const t = (yVal - ys[lo]) / h;
+        const t2 = t * t;
+        const t3 = t2 * t;
+        const h00 = 2 * t3 - 3 * t2 + 1;
+        const h10 = t3 - 2 * t2 + t;
+        const h01 = -2 * t3 + 3 * t2;
+        const h11 = t3 - t2;
+        return h00 * vs[lo] + h10 * h * m[lo] + h01 * vs[lo + 1] + h11 * h * m[lo + 1];
+      };
+    };
+
+    // 解剖学的正位のランドマーク断面（y は降順: 股関節〜足関節）
+    // 体幹下端（y=-0.068, rx=0.114〜y=-0.025, rx=0.148）の外側輪郭から張り出しすぎないよう股関節幅を整える
+    const stations = [
+      { y: -0.068, cx: 0.095, cz: -0.002, rLat: 0.052, rMed: 0.048, rAnt: 0.058, rPost: 0.066 }, // 股関節移行（体幹下端へ収束）
+      { y: -0.105, cx: 0.099, cz: 0.004,  rLat: 0.059, rMed: 0.064, rAnt: 0.064, rPost: 0.070 }, // 大転子・臀溝移行
+      { y: -0.165, cx: 0.103, cz: 0.009,  rLat: 0.061, rMed: 0.065, rAnt: 0.066, rPost: 0.069 }, // 大腿上部（内転筋群を豊かに）
+      { y: -0.245, cx: 0.106, cz: 0.011,  rLat: 0.059, rMed: 0.059, rAnt: 0.063, rPost: 0.064 }, // 大腿中央
+      { y: -0.325, cx: 0.108, cz: 0.010,  rLat: 0.053, rMed: 0.051, rAnt: 0.055, rPost: 0.054 }, // 大腿遠位テーパー
+      { y: -0.390, cx: 0.109, cz: 0.009,  rLat: 0.048, rMed: 0.049, rAnt: 0.049, rPost: 0.047 }, // 膝蓋上（内側広筋付近）
+      { y: -0.440, cx: 0.109, cz: 0.007,  rLat: 0.045, rMed: 0.046, rAnt: 0.046, rPost: 0.043 }, // 膝関節裂隙
+      { y: -0.490, cx: 0.109, cz: 0.002,  rLat: 0.045, rMed: 0.043, rAnt: 0.044, rPost: 0.044 }, // 脛骨粗面・腓骨頭
+      { y: -0.558, cx: 0.109, cz: -0.004, rLat: 0.047, rMed: 0.048, rAnt: 0.045, rPost: 0.052 }, // 下腿最大膨隆（腓腹筋）
+      { y: -0.632, cx: 0.108, cz: -0.004, rLat: 0.042, rMed: 0.041, rAnt: 0.042, rPost: 0.046 }, // ヒラメ筋移行
+      { y: -0.715, cx: 0.107, cz: -0.001, rLat: 0.034, rMed: 0.033, rAnt: 0.037, rPost: 0.036 }, // アキレス腱移行
+      { y: -0.798, cx: 0.105, cz: 0.004,  rLat: 0.030, rMed: 0.029, rAnt: 0.035, rPost: 0.032 }, // 足関節（内外果）
+      { y: -0.838, cx: 0.104, cz: 0.009,  rLat: 0.032, rMed: 0.030, rAnt: 0.040, rPost: 0.036 }, // 足背・踵部移行
+    ];
+
+    const sCx = makeMonotoneSampler(stations, 'cx');
+    const sCz = makeMonotoneSampler(stations, 'cz');
+    const sRLat = makeMonotoneSampler(stations, 'rLat');
+    const sRMed = makeMonotoneSampler(stations, 'rMed');
+    const sRAnt = makeMonotoneSampler(stations, 'rAnt');
+    const sRPost = makeMonotoneSampler(stations, 'rPost');
+
+    const yProxRim = stations[0].y;
+    const proxCapH = 0.044;
+    const yProxPole = yProxRim + proxCapH; // -0.024（骨盤・寛骨臼内へ滑らかに収まるドーム）
+    const yDistRim = stations[stations.length - 1].y;
+    const distCapH = 0.026;
+    const yDistPole = yDistRim - distCapH; // -0.864（足部メッシュ内へ自然に連続）
+
+    const gauss = (val, center, sigma) => {
+      const d = (val - center) / sigma;
+      return Math.exp(-d * d);
+    };
+    const angGauss = (theta, target, sigma) => {
+      let diff = (theta - target + Math.PI) % (Math.PI * 2);
+      if (diff < 0) diff += Math.PI * 2;
+      diff -= Math.PI;
+      const d = diff / sigma;
+      return Math.exp(-d * d);
+    };
+    const smoothstep = (edge0, edge1, x) => {
+      const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+
+    const HALF_PI = Math.PI * 0.5;
+    // 極点をやや内側・後方（寛骨臼方向）へ寄せて外側への棚状張り出しを解消
+    const poleShiftMaxX = -0.014;
+    const poleShiftMaxZ = -0.005;
+    const topPole = [side * (sCx(yProxRim) + poleShiftMaxX), yProxPole, sCz(yProxRim) + poleShiftMaxZ];
+    const botPole = [side * sCx(yDistRim), yDistPole, sCz(yDistRim) + 0.004];
+
+    // 近位ドーム→シャフト→遠位ドームの行リスト（滑らかな C1 接続）
+    const rows = [];
+    for (let r = 0; r < proxCapRows; r++) {
+      const phase = (r / proxCapRows) * HALF_PI;
+      rows.push({
+        y: yProxPole - proxCapH * (1 - Math.cos(phase)),
+        sampleY: yProxRim,
+        capScale: Math.sin(phase),
+        reliefFade: smoothstep(0.45, 1.0, r / proxCapRows) * 0.30,
+        poleShiftX: (1 - Math.sin(phase)) * poleShiftMaxX,
+        poleShiftZ: (1 - Math.sin(phase)) * poleShiftMaxZ,
+      });
+    }
+    for (let r = 0; r <= shaftRows; r++) {
+      const t = r / shaftRows;
+      const y = THREE.MathUtils.lerp(yProxRim, yDistRim, t);
+      const endFade = smoothstep(0.0, 0.06, t) * smoothstep(1.0, 0.96, t);
+      rows.push({
+        y,
+        sampleY: y,
+        capScale: 1.0,
+        reliefFade: 0.30 + 0.70 * endFade,
+        poleShiftX: 0,
+        poleShiftZ: 0,
+      });
+    }
+    for (let r = 1; r <= distCapRows; r++) {
+      const phase = (1 - r / distCapRows) * HALF_PI;
+      rows.push({
+        y: yDistPole + distCapH * (1 - Math.cos(phase)),
+        sampleY: yDistRim,
+        capScale: Math.sin(phase),
+        reliefFade: smoothstep(0.30, 1.0, 1 - r / distCapRows) * 0.35,
+        poleShiftX: 0,
+        poleShiftZ: (1 - Math.sin(phase)) * 0.004,
+      });
+    }
+
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+
+    for (let r = 0; r <= vSegs; r++) {
+      const row = rows[r];
+      const v = r / vSegs;
+      const y = row.y;
+      const sy = row.sampleY;
+      const cx = sCx(sy) + row.poleShiftX;
+      const cz = sCz(sy) + row.poleShiftZ;
+      const rLat = sRLat(sy);
+      const rMed = sRMed(sy);
+      const rAnt = sRAnt(sy);
+      const rPost = sRPost(sy);
+
+      for (let s = 0; s <= uSegs; s++) {
+        const u = s / uSegs;
+        if (r === 0) {
+          positions.push(topPole[0], topPole[1], topPole[2]);
+          uvs.push(u, 0);
+          continue;
+        }
+        if (r === vSegs) {
+          positions.push(botPole[0], botPole[1], botPole[2]);
+          uvs.push(u, 1);
+          continue;
+        }
+
+        // theta=0: 外側(+side*X), +π/2: 前面(+Z), π: 内側(-side*X), -π/2: 後面(-Z)
+        const theta = u * Math.PI * 2;
+        const cosT = Math.cos(theta);
+        const sinT = Math.sin(theta);
+
+        // 4象限を滑らかな楕円補間で接続して角張りを防止
+        const rxBase = cosT >= 0 ? rLat : rMed;
+        const rzBase = sinT >= 0 ? rAnt : rPost;
+        const denom = Math.sqrt((cosT * cosT) / (rxBase * rxBase) + (sinT * sinT) / (rzBase * rzBase));
+        const rBase = 1 / denom;
+
+        // 筋・骨格レリーフ（メートル単位・角度ラップ付きでシーム連続）
+        let dr = 0;
+        // 股関節〜大腿部
+        dr += 0.0046 * gauss(y, -0.118, 0.048) * angGauss(theta, -0.05, 0.46);            // 大転子（体幹下端と滑らかにつながる丸み）
+        dr += 0.0056 * gauss(y, -0.105, 0.058) * angGauss(theta, -HALF_PI - 0.08, 0.64);  // 大臀筋下部
+        dr -= 0.0026 * gauss(y, -0.148, 0.022) * angGauss(theta, -HALF_PI, 0.58);         // 臀溝（自然な浅い陰影）
+        dr += 0.0066 * gauss(y, -0.242, 0.098) * angGauss(theta, HALF_PI, 0.50);          // 大腿直筋
+        dr += 0.0062 * gauss(y, -0.262, 0.090) * angGauss(theta, 0.60, 0.48);             // 外側広筋
+        dr += 0.0058 * gauss(y, -0.372, 0.050) * angGauss(theta, HALF_PI + 0.70, 0.44);   // 内側広筋（涙滴）
+        dr += 0.0048 * gauss(y, -0.185, 0.075) * angGauss(theta, Math.PI - 0.14, 0.48);   // 内転筋群
+        dr -= 0.0028 * gauss(y, -0.295, 0.102) * angGauss(theta, 0.02, 0.34);             // 腸脛靭帯の平坦化
+        dr += 0.0046 * gauss(y, -0.238, 0.090) * angGauss(theta, -HALF_PI + 0.30, 0.38);  // 大腿二頭筋
+        dr += 0.0045 * gauss(y, -0.242, 0.090) * angGauss(theta, -HALF_PI - 0.30, 0.38);  // 半腱・半膜様筋
+
+        // 膝関節（patella 球を完全統合・逆三角盾形＋膝蓋靭帯＋脛骨粗面＋膝窩）
+        const patellaWidth = 0.38 + 0.08 * smoothstep(-0.455, -0.415, y);
+        dr += 0.0098 * gauss(y, -0.431, 0.026) * angGauss(theta, HALF_PI, patellaWidth);  // 膝蓋骨
+        dr += 0.0046 * gauss(y, -0.468, 0.025) * angGauss(theta, HALF_PI, 0.28);          // 膝蓋靭帯〜脛骨粗面
+        dr += 0.0034 * gauss(y, -0.438, 0.030) * angGauss(theta, 0.14, 0.34);             // 大腿骨外側上顆
+        dr += 0.0038 * gauss(y, -0.436, 0.030) * angGauss(theta, Math.PI - 0.14, 0.34);   // 大腿骨内側上顆
+        dr -= 0.0064 * gauss(y, -0.440, 0.038) * angGauss(theta, -HALF_PI, 0.44);         // 膝窩
+        dr += 0.0032 * gauss(y, -0.440, 0.044) * angGauss(theta, -HALF_PI + 0.62, 0.30);  // 外側ハムストリング腱
+        dr += 0.0032 * gauss(y, -0.442, 0.044) * angGauss(theta, -HALF_PI - 0.62, 0.30);  // 内側ハムストリング腱
+        dr += 0.0028 * gauss(y, -0.492, 0.018) * angGauss(theta, -0.24, 0.28);            // 腓骨頭
+
+        // 下腿（腓腹筋内側頭はやや低く豊満・外側頭は高め・脛骨前縁・前脛骨筋・ヒラメ筋）
+        dr += 0.0086 * gauss(y, -0.572, 0.064) * angGauss(theta, -HALF_PI - 0.52, 0.44);  // 腓腹筋内側頭（やや低め・豊満）
+        dr += 0.0068 * gauss(y, -0.538, 0.056) * angGauss(theta, -HALF_PI + 0.50, 0.40);  // 腓腹筋外側頭（やや高め）
+        dr -= 0.0030 * gauss(y, -0.556, 0.054) * angGauss(theta, -HALF_PI, 0.24);         // 腓腹筋間の浅溝
+        dr += 0.0044 * gauss(y, -0.575, 0.072) * angGauss(theta, HALF_PI - 0.58, 0.42);   // 前脛骨筋・長腓骨筋の張り
+        dr += 0.0034 * gauss(y, -0.610, 0.105) * angGauss(theta, HALF_PI + 0.18, 0.28);   // 脛骨前縁（向こうずね稜線）
+        dr -= 0.0022 * gauss(y, -0.615, 0.095) * angGauss(theta, HALF_PI + 0.72, 0.36);   // 脛骨内側面平坦化
+        dr += 0.0032 * gauss(y, -0.665, 0.052) * angGauss(theta, -HALF_PI - 0.48, 0.38);  // ヒラメ筋内側
+        dr += 0.0030 * gauss(y, -0.662, 0.050) * angGauss(theta, -HALF_PI + 0.48, 0.38);  // ヒラメ筋外側
+
+        // 足関節（アキレス腱・腱側陥凹・非対称な内果/外果を滑らかな骨隆起に整える）
+        dr += 0.0044 * gauss(y, -0.768, 0.064) * angGauss(theta, -HALF_PI, 0.32);         // アキレス腱
+        dr -= 0.0038 * gauss(y, -0.778, 0.044) * angGauss(theta, -HALF_PI + 0.68, 0.30);  // 外側アキレス陥凹
+        dr -= 0.0038 * gauss(y, -0.778, 0.044) * angGauss(theta, -HALF_PI - 0.68, 0.30);  // 内側アキレス陥凹
+        dr += 0.0052 * gauss(y, -0.790, 0.019) * angGauss(theta, Math.PI - 0.18, 0.34);   // 内果（高め・やや前）
+        dr += 0.0050 * gauss(y, -0.806, 0.020) * angGauss(theta, -0.22, 0.34);            // 外果（低め・やや後）
+
+        const rFinal = Math.max(0.012, rBase + dr * row.reliefFade) * row.capScale;
+        const px = side * (cx + rFinal * cosT);
+        const pz = cz + rFinal * sinT;
+        positions.push(px, y, pz);
+        uvs.push(u, v);
+      }
+    }
+
+    for (let r = 0; r < vSegs; r++) {
+      for (let s = 0; s < uSegs; s++) {
+        const a = r * cols + s;
+        const b = (r + 1) * cols + s;
+        const c = (r + 1) * cols + (s + 1);
+        const d = r * cols + (s + 1);
+        if (r > 0) indices.push(a, d, b);
+        if (r < vSegs - 1) indices.push(b, d, c);
+      }
+    }
+
+    // 重心基準の符号付き体積チェックで左右とも外向き法線を厳密保証
+    const refX = side * 0.106;
+    const refY = -0.44;
+    const refZ = 0.004;
+    let signedVol6 = 0;
+    for (let i = 0; i < indices.length; i += 3) {
+      const ia = indices[i] * 3;
+      const ib = indices[i + 1] * 3;
+      const ic = indices[i + 2] * 3;
+      const ax = positions[ia] - refX, ay = positions[ia + 1] - refY, az = positions[ia + 2] - refZ;
+      const bx = positions[ib] - refX, by = positions[ib + 1] - refY, bz = positions[ib + 2] - refZ;
+      const cx = positions[ic] - refX, cy = positions[ic + 1] - refY, cz = positions[ic + 2] - refZ;
+      signedVol6 += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+    }
+    if (signedVol6 < 0) {
+      for (let i = 0; i < indices.length; i += 3) {
+        const tmp = indices[i + 1];
+        indices[i + 1] = indices[i + 2];
+        indices[i + 2] = tmp;
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    // 周方向シームおよび両極点の法線を平均化して継ぎ目を完全に消去
+    const nAttr = geo.attributes.normal;
+    for (let r = 1; r < vSegs; r++) {
+      const i0 = r * cols;
+      const i1 = r * cols + uSegs;
+      const nx = nAttr.getX(i0) + nAttr.getX(i1);
+      const ny = nAttr.getY(i0) + nAttr.getY(i1);
+      const nz = nAttr.getZ(i0) + nAttr.getZ(i1);
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nAttr.setXYZ(i0, nx / len, ny / len, nz / len);
+      nAttr.setXYZ(i1, nx / len, ny / len, nz / len);
+    }
+    for (const rowOffset of [0, vSegs * cols]) {
+      let nx = 0, ny = 0, nz = 0;
+      for (let s = 0; s < uSegs; s++) {
+        const idx = rowOffset + s;
+        nx += nAttr.getX(idx);
+        ny += nAttr.getY(idx);
+        nz += nAttr.getZ(idx);
+      }
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len; ny /= len; nz /= len;
+      for (let s = 0; s <= uSegs; s++) {
+        nAttr.setXYZ(rowOffset + s, nx, ny, nz);
+      }
+    }
+    nAttr.needsUpdate = true;
+    return geo;
+  };
+
   for (const side of [1, -1]) {
-    const legPoints = [
-      [side * 0.110, -0.035, 0.004], // 股関節
-      [side * 0.116, -0.150, 0.012], // 大腿近位（四頭筋・ハムストリング）
-      [side * 0.116, -0.290, 0.014], // 大腿遠位
-      [side * 0.114, -0.440, 0.012], // 膝関節
-      [side * 0.112, -0.560, -0.002], // 下腿近位（腓腹筋膨隆）
-      [side * 0.109, -0.680, -0.002], // アキレス腱移行部
-      [side * 0.105, -0.800, 0.005], // 足関節（内果・外果）
-      [side * 0.104, -0.855, 0.010], // 足背付け根
-    ];
-    const legRadii = [
-      [0.070, 0.072],
-      [0.066, 0.068],
-      [0.056, 0.056],
-      [0.047, 0.048],
-      [0.048, 0.054],
-      [0.037, 0.041],
-      [0.031, 0.033],
-      [0.033, 0.038],
-    ];
-    const legMesh = new THREE.Mesh(
-      createTaperedTubeGeometry(legPoints, (t) => sampleStops(legRadii, t), 40, 22, true),
-      xrayMat
-    );
+    const legMesh = new THREE.Mesh(createAnatomicalLowerLimbGeometry(side), xrayMat);
     legMesh.name = `silhouette-leg-${side > 0 ? 'L' : 'R'}`;
     group.add(legMesh);
-
-    // 膝蓋骨のさりげない前面立体感
-    const patella = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 10), xrayMat);
-    patella.scale.set(0.95, 1.05, 0.55);
-    patella.position.set(side * 0.114, -0.435, 0.054);
-    group.add(patella);
 
     // 足部（踵 z=-0.048 〜 足先 z=+0.150、足底 y=-0.88）
     const footGeo = createTaperedTubeGeometry(
